@@ -60,6 +60,13 @@ function tone(seconds) {
   return data;
 }
 
+await page.addInitScript(() => {
+  const { play } = HTMLMediaElement.prototype;
+  HTMLMediaElement.prototype.play = function (...args) {
+    window.lastPlayed = this;
+    return play.apply(this, args);
+  };
+});
 await page.goto(url);
 await step('connect', async () => {
   await button('Settings').click();
@@ -211,7 +218,6 @@ await step('chapters and following the text', async () => {
 await step('playback speed and sleep at the end of a chapter', async () => {
   await button('Playback speed 1').click();
   await button('Play at 2').click();
-  const speed = () => page.evaluate(() => [...document.querySelectorAll('audio')].map((a) => a.playbackRate));
   await button('Chapters').click();
   await button('Chapter پایان ۲').click();
   await button('Back 15 seconds').click();
@@ -219,16 +225,17 @@ await step('playback speed and sleep at the end of a chapter', async () => {
   await button('End of chapter').click();
   await button('Play').click();
   await button('Pause').waitFor();
-  console.log('     playback rates', await speed());
+  const heard = await page.evaluate(() => [window.lastPlayed.playbackRate, window.lastPlayed.preservesPitch]);
+  expect(heard[0] === 2 && heard[1], `speed and pitch: ${heard}`);
   await button('Play').waitFor({ timeout: 40_000 });
   await button('Sleep timer, Off').waitFor();
 });
 await step('continue after a reload', async () => {
-  await button('Chapters').click();
-  await button('Chapter پایان ۲').click();
-  await page.waitForTimeout(500);
+  // Not in the last seconds: from there the app starts again.
+  await page.getByRole('button', { name: /^آن مرد رفت/ }).first().click();
+  await page.locator('[aria-selected="true"]', { hasText: 'رفت' }).first().waitFor();
   await page.reload();
-  await page.locator('[aria-selected="true"]', { hasText: 'تمام شد' }).first().waitFor();
+  await page.locator('[aria-selected="true"]', { hasText: 'رفت' }).first().waitFor();
   await button('Playback speed 2').waitFor();
 });
 await step('rename, duplicate, search and sort', async () => {

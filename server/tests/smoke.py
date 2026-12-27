@@ -26,7 +26,7 @@ def call(path, method="GET", body=None, code=CODE):
                                      headers={"X-Access-Code": code, "Content-Type": "application/json"})
     with urllib.request.urlopen(request, timeout=60) as response:
         data = response.read()
-        return json.loads(data) if "json" in response.headers.get("content-type", "") else data
+        return json.loads(data) if data and "json" in response.headers.get("content-type", "") else data
 
 
 def ready():

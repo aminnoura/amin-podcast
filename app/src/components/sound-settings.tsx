@@ -52,7 +52,8 @@ export function SoundSettings({ api, sound, speed, onChange }: Props) {
   const describeHost = (host: Voice) => {
     const { voice, speed: own } = settingsOf(host, sound);
     const reads = voice === host.id ? '' : ` · ${voices.find((v) => v.id === voice)?.label ?? voice}`;
-    return `${host.label}${reads}${own === 1 ? '' : ` · ${own}×`}`;
+    // Keeps a Persian name from reordering the rest.
+    return `\u200e\u2068${host.label}\u2069${reads}${own === 1 ? '' : ` · ${own}×`}`;
   };
 
   return (
