@@ -5,7 +5,8 @@ Write a Persian script, get a two-host podcast as an MP3.
 The server adds the vowel marks and ezafe (اعراب) that Persian text leaves out, you review
 them, and two [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the result.
 
-**Status:** the server works. The app (iOS, Android and web) and the Docker image are in progress.
+**Status:** the server and the web app work. The iOS and Android apps use the same code but are
+not tested yet, and the Docker image is still to come.
 
 ## Script format
 
@@ -31,6 +32,23 @@ ACCESS_CODE=choose-a-long-random-value .venv/bin/uvicorn podcast.main:app --port
 
 Every request except audio and `/api/health` needs the header `X-Access-Code`.
 
+## Run the app
+
+Needs Node 22 or newer. To use it in a browser, build it once and let the server host it:
+
+```sh
+cd app
+npm install
+npx expo export -p web
+cd ../server
+ACCESS_CODE=choose-a-long-random-value WEB_DIR=../app/dist .venv/bin/uvicorn podcast.main:app --port 8000
+```
+
+Open http://localhost:8000 and enter the access code in Settings.
+
+For iOS or Android, run `npx expo run:ios` or `npx expo run:android` in `app`, then enter the
+server address in Settings.
+
 ## How vowel marks are chosen
 
 1. A language model predicts how each sentence is pronounced, from context.
@@ -38,7 +56,8 @@ Every request except audio and `/api/health` needs the header `X-Access-Code`.
 3. eSpeak, which Piper uses to read text, tries the options. The fewest marks that give the
    predicted sounds are kept.
 
-Letters are never changed, only marks added; numbers are first written out as words. Marks you
+Your words are never changed. Numbers are written out, and commas are added between long clauses
+so the voice can pause. Marks you
 type yourself are kept, and corrections can be saved to a dictionary.
 
 ## Models

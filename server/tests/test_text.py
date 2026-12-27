@@ -2,7 +2,8 @@ import pytest
 
 from podcast.diacritize import Diacritizer
 from podcast.espeak import sounds
-from podcast.script import normalize, number_to_words, strip_marks, turns
+from podcast.phrasing import add_commas
+from podcast.script import join_and, normalize, number_to_words, strip_marks, turns
 
 # Sentence -> what the pronunciation model answered, so tests don't need the 400 MB model.
 ANSWERS = {
@@ -66,10 +67,32 @@ def test_turns():
 
 def test_normalize():
     assert normalize("كتاب علي") == "کتاب علی"
-    assert normalize("۲۵٪") == "بیست و پنج درصد"
-    assert normalize("سال ۱۴۰۳") == "سال هزار و چهارصد و سه"
-    assert normalize("1,250,000") == "یک میلیون و دویست و پنجاه هزار"
+    assert normalize("۲۵٪") == "بیست وُ پنج درصد"
+    assert normalize("سال ۱۴۰۳") == "سال هزار وُ چهارصد وُ سه"
+    assert normalize("1,250,000") == "یک میلیون وُ دویست وُ پنجاه هزار"
     assert normalize("3.5") == "سه ممیز پنج"
     assert normalize("0912") == "صفر نه یک دو"
     assert normalize("MP3") == "MP3"
     assert number_to_words(0) == "صفر"
+
+
+def test_doubled_sounds_keep_their_ezafe():
+    assert mark("قوه مجریه", answers={"قوه مجریه": "qovve-ye mojriyye"}).startswith("قوهٔ")
+
+
+def test_do_verb_is_not_dig():
+    assert "کَنی" not in mark("تهدید کنی", answers={"تهدید کنی": "tahdid kani"})
+
+
+def test_spoken_and():
+    assert join_and("هزار وُ سیصد") == "هزارُ سیصد"
+    assert join_and("ما وُ شما") == "ما وُ شما"
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("او کم کاری زیاد می‌کرد یا وعده توخالی به مردم می‌داد", "او کم کاری زیاد می‌کرد، یا وعده توخالی به مردم می‌داد"),
+    ("کتاب و دفتر من روی میز است", "کتاب و دفتر من روی میز است"),
+    ("آمد و رفت", "آمد و رفت"),
+])
+def test_commas_between_clauses(text, expected):
+    assert add_commas(text) == expected

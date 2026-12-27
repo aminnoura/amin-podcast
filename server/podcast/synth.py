@@ -7,11 +7,11 @@ import numpy as np
 from piper_tts import PiperVoice, SynthesisConfig
 
 from . import espeak
-from .script import normalize, turns
+from .script import join_and, normalize, turns
 from .voices import VOICES
 
 SAMPLE_RATE = 22050
-SENTENCE_PAUSE, TURN_PAUSE = 0.25, 0.5  # seconds
+SENTENCE_PAUSE, TURN_PAUSE = 0.45, 0.8  # seconds
 _MODELS = {v.id: v.path for v in VOICES}
 _loaded: dict[str, PiperVoice] = {}
 
@@ -58,7 +58,7 @@ def speak(script: str, out: Path, speed: float = 1.0,
                     write(_silence(TURN_PAUSE))
                 voice = _voice(voice_id)
                 with espeak.LOCK:
-                    sentences = [s for s in voice.phonemize(text) if s]
+                    sentences = [s for s in voice.phonemize(join_and(text)) if s]
                 # length_scale is inverse speed; other settings come from the voice.
                 config = SynthesisConfig(length_scale=voice.config.length_scale / speed)
                 for number, phonemes in enumerate(sentences):

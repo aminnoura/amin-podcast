@@ -10,6 +10,7 @@ from functools import lru_cache
 from itertools import combinations
 
 from .espeak import simplify, sounds
+from .phrasing import add_commas
 from .script import MARKS, normalize, parse_lines, strip_marks
 
 FATHA, DAMMA, KASRA, HAMZA = "\u064e", "\u064f", "\u0650", "\u0654"
@@ -24,14 +25,17 @@ _CONSONANTS = {
 _OTHER = {
     "ا": (("A", 0, False), ("?A", 0, False), ("?", 0.1, True), ("", 0.4, False), ("a", 0.6, False)),
     "آ": (("?A", 0, False), ("A", 0, False)),
-    "و": (("v", 0, True), ("u", 0, False), ("ow", 0.1, False), ("ou", 0.1, False), ("o", 0.1, False), ("", 0.5, False)),
-    "ی": (("i", 0, False), ("y", 0, True), ("iy", 0.1, True), ("A", 0.3, False), ("", 0.6, False)),
-    "ه": (("h", 0, True), ("e", 0.05, False), ("a", 0.2, False), ("", 0.4, False)),
+    "و": (("v", 0, True), ("vv", 0, True), ("u", 0, False), ("ow", 0.1, False), ("ou", 0.1, False), ("o", 0.1, False), ("", 0.5, False)),
+    "ی": (("i", 0, False), ("y", 0, True), ("iy", 0.1, True), ("yy", 0.1, True), ("iyy", 0.1, True), ("A", 0.3, False), ("", 0.6, False)),
+    "ه": (("h", 0, True), ("hh", 0, True), ("e", 0.05, False), ("a", 0.2, False), ("", 0.4, False)),
     "ع": (("?", 0, True), ("", 0.3, True)),
     ZWNJ: (("", 0, False),),
 }
 for _c in "ئؤأإء":
     _OTHER[_c] = (("?", 0, True), ("", 0.3, True), ("y", 0.2, True))
+
+# "kon-" (do) is often predicted as the rare "kan-" (dig): کنم، کنی، بکند، نکنید
+_DO_VERB = re.compile("[بن]?کن(م|ی|د|یم|ید|ند)?")
 
 _WORD = re.compile(rf"[\u0621-\u063a\u0641-\u064a\u067e\u0686\u0698\u06a9\u06af\u06cc{ZWNJ}{MARKS}]+|[A-Za-z][A-Za-z0-9'’-]*")
 _SENTENCE = re.compile(r"[^.!?؟؛;:…]+[.!?؟؛;:…]*\s*")
@@ -85,24 +89,26 @@ def _split_ezafe(token: str) -> tuple[str, str]:
     return token, ""
 
 
-def _match(word: str, token: str) -> tuple[float, dict[int, str], str] | None:
+def _match(word: str, token: str) -> tuple[float, dict[int, str], str, str] | None:
     """Align one word with one token; also handles صدای, whose final ی *is* the ezafe."""
     phones, ezafe = _split_ezafe(token)
     phones = phones.replace("-", "")
+    if _DO_VERB.fullmatch(word):
+        phones = phones.replace("kan", "kon", 1)
     options = []
     found = align_word(word, phones)
     if found:
-        options.append((found[0], found[1], ezafe))
+        options.append((found[0], found[1], ezafe, phones))
     bare = strip_marks(word)
     if ezafe == "ye" and bare.endswith("ی"):
         found = align_word(word, phones + "y")
         if found:
-            options.append((found[0], found[1], "e"))
+            options.append((found[0], found[1], "e", phones + "y"))
     # The model sometimes writes the link twice: "darbAreye-ye" for درباره.
     if bare.endswith("ه") and phones.endswith("eye"):
         found = align_word(word, phones[:-2])
         if found:
-            options.append((found[0], found[1], "ye"))
+            options.append((found[0], found[1], "ye", phones[:-2]))
     return min(options, key=lambda o: o[0]) if options else None
 
 
@@ -137,8 +143,7 @@ def pair_words(words: list[str], tokens: list[str]) -> list[tuple[dict[int, str]
                     token = "".join(tokens[j : j + size])
                     found = _match(words[i], token)
                     if found:
-                        phones = _split_ezafe(token)[0].replace("-", "")
-                        relax(i + 1, j + size, here + found[0] + 0.3 * (size - 1), (i, j, (found[1], found[2], phones)))
+                        relax(i + 1, j + size, here + found[0] + 0.3 * (size - 1), (i, j, found[1:]))
     result: list = [None] * n
     i, j = n, m
     while i or j:
@@ -220,7 +225,8 @@ class Diacritizer:
         for match, word in zip(found, fixed):
             parts += [sentence[last : match.start()], word]
             last = match.end()
-        prompt = "".join(parts) + sentence[last:]
+        # Quotation marks and brackets confuse the model about which words belong together.
+        prompt = re.sub(r"[«»“”\"()\[\]]", "", "".join(parts) + sentence[last:])
         pairs = pair_words(fixed, self._predict(prompt.strip()).split())
         out, last = [], 0
         for match, word, pair in zip(found, fixed, pairs):
@@ -230,7 +236,7 @@ class Diacritizer:
 
     def mark_script(self, script: str, dictionary: dict[str, str] | None = None,
                     progress: Callable[[float], None] = lambda _: None) -> str:
-        lines = [(line.label, _chunks(line.text)) for line in parse_lines(normalize(script))]
+        lines = [(line.label, _chunks(add_commas(line.text))) for line in parse_lines(normalize(script))]
         total = sum(len(chunks) for _, chunks in lines)
         done, out = 0, []
         for label, chunks in lines:

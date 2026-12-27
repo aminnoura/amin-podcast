@@ -18,6 +18,16 @@ _HUNDREDS = "_ صد دویست سیصد چهارصد پانصد ششصد هفت�
 _SCALES = ("", "هزار", "میلیون", "میلیارد", "تریلیون")
 
 
+# وُ is read "o" and joined to the word before it: hezar-o sisad, not hezar va sisad.
+SPOKEN_AND = " و\u064f "
+_JOINED_AND = re.compile("([بپتثجچحخدذرزژسشصضطظعغفقکگلمن]|اه) و\u064f (?=\\S)")
+
+
+def join_and(text: str) -> str:
+    """Spelling for eSpeak only: هزار وُ سیصد becomes هزارُ سیصد."""
+    return _JOINED_AND.sub("\\1\u064f ", text)
+
+
 def strip_marks(text: str) -> str:
     return _MARKS_RE.sub("", text)
 
@@ -32,7 +42,7 @@ def _under_thousand(n: int) -> str:
         n %= 10
     if n:
         parts.append(_ONES[n])
-    return " و ".join(parts)
+    return SPOKEN_AND.join(parts)
 
 
 def number_to_words(n: int) -> str:
@@ -50,7 +60,7 @@ def number_to_words(n: int) -> str:
                 words += " " + _SCALES[scale]
             parts.append(words)
         scale += 1
-    return " و ".join(reversed(parts))
+    return SPOKEN_AND.join(reversed(parts))
 
 
 def _expand_number(match: re.Match) -> str:

@@ -1,0 +1,78 @@
+export type Voice = { id: string; label: string; scriptName: string };
+export type Status = 'queued' | 'running' | 'done' | 'failed';
+export type Episode = {
+  id: string;
+  title: string;
+  speed: number;
+  status: Status;
+  progress: number;
+  duration: number | null;
+  error: string | null;
+  created: number;
+};
+export type FullEpisode = Episode & { script: string };
+export type MarkingJob = { id: string; status: Status; progress: number; script: string | null; error: string | null };
+export type Dictionary = Record<string, string>;
+export type Connection = { url: string; code: string };
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+export function createApi({ url, code }: Connection) {
+  const base = `${url.trim().replace(/\/+$/, '')}/api`;
+
+  async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+    if (!url) throw new ApiError('Add your server address in Settings.', 0);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20_000);
+    let response: Response;
+    try {
+      response = await fetch(base + path, {
+        method,
+        signal: controller.signal,
+        headers: {
+          'X-Access-Code': encodeURIComponent(code) === code ? code : '',
+          ...(body ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+      });
+    } catch {
+      throw new ApiError("Can't reach the server. Check the address in Settings.", 0);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response.status === 401) throw new ApiError('The access code is wrong. Check it in Settings.', 401);
+    if (response.status === 204) return undefined as T;
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      const detail = data?.detail;
+      throw new ApiError(typeof detail === 'string' ? detail : `The server returned an error (${response.status}).`, response.status);
+    }
+    if (data === null) throw new ApiError("That address isn't a podcast server.", 0);
+    return data as T;
+  }
+
+  return {
+    voices: () => call<Voice[]>('/voices'),
+    startMarking: (script: string) => call<MarkingJob>('/diacritize', 'POST', { script }),
+    marking: (id: string) => call<MarkingJob>(`/diacritize/${id}`),
+    dictionary: () => call<Dictionary>('/dictionary'),
+    saveWord: (marked: string) => call<Dictionary>('/dictionary', 'PUT', { marked }),
+    deleteWord: (word: string) => call<Dictionary>(`/dictionary/${encodeURIComponent(word)}`, 'DELETE'),
+    episodes: () => call<Episode[]>('/episodes'),
+    episode: (id: string) => call<FullEpisode>(`/episodes/${id}`),
+    createEpisode: (episode: { title: string; script: string; speed: number }) =>
+      call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true }),
+    retry: (id: string) => call<FullEpisode>(`/episodes/${id}/retry`, 'POST'),
+    deleteEpisode: (id: string) => call<void>(`/episodes/${id}`, 'DELETE'),
+    audioUrl: (id: string, download = false) => `${base}/episodes/${id}/audio${download ? '?download=true' : ''}`,
+  };
+}
+
+export type Api = ReturnType<typeof createApi>;
