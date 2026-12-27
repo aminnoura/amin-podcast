@@ -66,7 +66,7 @@ class Worker:
 
     def _mark(self, script: str, progress) -> str:
         if self._predict is None:
-            self._predict = load_model(G2P_MODEL, int(os.environ.get("THREADS", "2")))
+            self._predict = load_model(G2P_MODEL)
         return Diacritizer(self._predict).mark_script(script, self.store.dictionary(), progress)
 
     def start_marking(self, script: str) -> dict:

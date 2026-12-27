@@ -12,6 +12,7 @@ from itertools import combinations
 from .espeak import simplify, sounds
 from .phrasing import add_commas
 from .script import MARKS, normalize, parse_lines, strip_marks
+from .voices import THREADS
 
 FATHA, DAMMA, KASRA, HAMZA = "\u064e", "\u064f", "\u0650", "\u0654"
 ZWNJ = "\u200c"
@@ -249,10 +250,10 @@ class Diacritizer:
         return "\n".join(out)
 
 
-def load_model(path, threads: int = 2) -> Callable[[str], str]:
+def load_model(path, threads: int = THREADS) -> Callable[[str], str]:
     from llama_cpp import Llama
 
-    model = Llama(str(path), n_ctx=1024, n_threads=threads, n_gpu_layers=0, verbose=False)
+    model = Llama(str(path), n_ctx=1024, n_threads=threads, n_threads_batch=threads, n_gpu_layers=0, verbose=False)
     prompt = "Convert this Persian sentence to phonemes (Repr. 1 with -e/-ye ezafe):\n{}\nPhonemes:"
 
     def predict(sentence: str) -> str:

@@ -24,4 +24,6 @@ VOICES = (
     Voice("amir", "Amir", "امیر", ("امیر", "amir"), "fa_IR-amir-medium.onnx"),
 )
 DEFAULT_VOICE = VOICES[0]
+# Containers see every core of the machine, not their own share, so libraries must be told.
+THREADS = int(os.environ.get("THREADS", "2"))
 G2P_MODEL = MODELS_DIR / "persian-g2p-0.6b.Q4_K_M.gguf"

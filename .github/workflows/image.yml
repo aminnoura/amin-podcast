@@ -1,4 +1,5 @@
-# Started by hand from the Actions tab. Publishes the server image to GitHub's registry.
+# Started by hand from the Actions tab. Tests the server image with the limits of a small
+# server, then publishes it to GitHub's registry.
 name: Publish image
 on: workflow_dispatch
 permissions:
@@ -19,7 +20,14 @@ jobs:
         with:
           context: .
           platforms: linux/amd64
-          push: true
+          load: true
           tags: ghcr.io/${{ github.repository }}:latest
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Test with 1.25 cores and 4 GB
+        run: |
+          lscpu | grep "Model name"
+          docker run -d --name podcast --cpus 1.25 --memory 4g -p 8000:8000 \
+            -e ACCESS_CODE=smoke-test ghcr.io/${{ github.repository }}:latest
+          python3 -u server/tests/smoke.py podcast || { docker logs podcast | tail -40; exit 1; }
+      - run: docker push ghcr.io/${{ github.repository }}:latest

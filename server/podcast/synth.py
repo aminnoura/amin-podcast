@@ -4,11 +4,12 @@ from pathlib import Path
 
 import lameenc
 import numpy as np
+import onnxruntime
 from piper_tts import PiperVoice, SynthesisConfig
 
 from . import espeak
 from .script import join_and, normalize, turns
-from .voices import VOICES
+from .voices import THREADS, VOICES
 
 SAMPLE_RATE = 22050
 SENTENCE_PAUSE, TURN_PAUSE = 0.45, 0.8  # seconds
@@ -22,7 +23,13 @@ class Cancelled(Exception):
 
 def _voice(voice_id: str) -> PiperVoice:
     if voice_id not in _loaded:
-        _loaded[voice_id] = PiperVoice.load(_MODELS[voice_id])
+        voice = PiperVoice.load(_MODELS[voice_id])
+        # Piper has no thread setting, so reopen its model with one.
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = THREADS
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        voice.session = onnxruntime.InferenceSession(str(_MODELS[voice_id]), options, providers=["CPUExecutionProvider"])
+        _loaded[voice_id] = voice
     return _loaded[voice_id]
 
 
