@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Platform } from 'react-native';
 
-import { createApi, type Api, type Connection } from './api';
+import { ApiError, createApi, type Api, type Connection, type Voice } from './api';
 
 export type Draft = { title: string; script: string; speed: number };
 
@@ -12,6 +12,8 @@ const DEFAULT_URL =
 
 type AppState = {
   api: Api;
+  /** Empty until the server has answered. */
+  voices: Voice[];
   connection: Connection;
   setConnection: (connection: Connection) => void;
   draft: Draft;
@@ -54,9 +56,29 @@ export function AppStateProvider({ children }: { children: ReactNode }) {
   const clearDraft = useCallback(() => setDraftState(EMPTY_DRAFT), []);
   const api = useMemo(() => createApi(connection), [connection]);
 
+  const [voices, setVoices] = useState<Voice[]>([]);
+  useEffect(() => {
+    if (!ready || !connection.code) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const load = () =>
+      api.voices().then(
+        (found) => active && setVoices(found),
+        (e) => {
+          // A wrong address or code needs the user; anything else may pass.
+          if (active && !(e instanceof ApiError && e.status === 401)) timer = setTimeout(load, 5000);
+        },
+      );
+    load();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [api, connection.code, ready]);
+
   const value = useMemo(
-    () => ({ api, connection, setConnection, draft, setDraft, clearDraft }),
-    [api, connection, setConnection, draft, setDraft, clearDraft],
+    () => ({ api, voices, connection, setConnection, draft, setDraft, clearDraft }),
+    [api, voices, connection, setConnection, draft, setDraft, clearDraft],
   );
   return ready ? <Context value={value}>{children}</Context> : null;
 }

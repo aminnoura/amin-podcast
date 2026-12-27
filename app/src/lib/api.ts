@@ -1,4 +1,4 @@
-export type Voice = { id: string; label: string; scriptName: string };
+export type Voice = { id: string; label: string; scriptName: string; aliases: string[] };
 export type Status = 'queued' | 'running' | 'done' | 'failed';
 export type Episode = {
   id: string;
@@ -14,6 +14,7 @@ export type Episode = {
 };
 export type FullEpisode = Episode & { script: string };
 export type MarkingJob = { id: string; status: Status; progress: number; script: string | null; error: string | null };
+export type Version = { script: string; saved: number };
 export type Dictionary = Record<string, string>;
 export type Connection = { url: string; code: string };
 
@@ -31,6 +32,7 @@ export function createApi({ url, code }: Connection) {
 
   async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
     if (!url) throw new ApiError('Add your server address in Settings.', 0);
+    const isFile = body instanceof ArrayBuffer;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 20_000);
     let response: Response;
@@ -40,9 +42,9 @@ export function createApi({ url, code }: Connection) {
         signal: controller.signal,
         headers: {
           'X-Access-Code': encodeURIComponent(code) === code ? code : '',
-          ...(body ? { 'Content-Type': 'application/json' } : {}),
+          ...(body ? { 'Content-Type': isFile ? 'application/octet-stream' : 'application/json' } : {}),
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: isFile ? body : body ? JSON.stringify(body) : undefined,
       });
     } catch {
       throw new ApiError("Can't reach the server. Check the address in Settings.", 0);
@@ -72,6 +74,14 @@ export function createApi({ url, code }: Connection) {
     createEpisode: (episode: { title: string; script: string; speed: number }, autoMarks = true) =>
       call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true, auto_marks: autoMarks }),
     updateScript: (id: string, script: string) => call<FullEpisode>(`/episodes/${id}`, 'PUT', { script }),
+    versions: (id: string) => call<Version[]>(`/episodes/${id}/versions`),
+    importScript: (data: ArrayBuffer) => call<{ script: string }>('/import', 'POST', data),
+    /** Returns a link that works for ten minutes. */
+    preview: async (script: string, speed: number) => {
+      if (script.length > 2_000) throw new ApiError('This line is too long to play on its own.', 0);
+      const { id } = await call<{ id: string }>('/preview', 'POST', { script, speed });
+      return `${base}/previews/${id}/audio`;
+    },
     retry: (id: string) => call<FullEpisode>(`/episodes/${id}/retry`, 'POST'),
     deleteEpisode: (id: string) => call<void>(`/episodes/${id}`, 'DELETE'),
     // The revision keeps players from replaying a cached older version.

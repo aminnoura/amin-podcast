@@ -5,8 +5,13 @@ Write a Persian script, get a two-host podcast as an MP3.
 The server adds the vowel marks and ezafe (اعراب) that Persian text leaves out, you review
 them, and two [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the result.
 
-After listening, tap a word to fix how it is read and update the audio. Vowel marks can also be
-skipped, to read the text exactly as written.
+- Listen to a single line before making the whole episode.
+- Tap a word to fix how it is read, or a host to give the line to someone else.
+- Update the audio after an edit: only the changed sentences are spoken again.
+- Find and replace, with or without vowel marks.
+- Restore any of the last ten versions of a script.
+- Import a `.txt` or `.docx` file.
+- Skip the vowel marks, to read the text exactly as written.
 
 **Status:** the server, web app and Docker image work. The iOS and Android apps use the same code
 but are not fully tested yet.
@@ -15,10 +20,11 @@ but are not fully tested yet.
 
 ```
 رضا: سلام، به پادکست ما خوش آمدید.
-امیر: سلام رضا، امروز درباره چی حرف می‌زنیم؟
+امیر: سلام رضا، [مکث ۲] امروز درباره چی حرف می‌زنیم؟
 ```
 
 A line that starts with a host's name switches voice. Other lines stay with the current host.
+`[مکث ۲]` is a two-second pause (up to ten).
 
 ## Run the server
 
@@ -52,6 +58,18 @@ Open http://localhost:8000 and enter the access code in Settings.
 For iOS or Android, run `npx expo run:ios` or `npx expo run:android` in `app`, then enter the
 server address in Settings.
 
+## Test the app
+
+With the server running on an empty data folder (`DATA_DIR`), in `app`:
+
+```sh
+node e2e/click-through.mjs http://localhost:8000 <access code>   # the web app, in Chrome
+maestro test -e URL=http://127.0.0.1:8000 -e CODE=<access code> -e SHOTS=. e2e/phone.yaml
+```
+
+The second one needs [Maestro](https://maestro.dev) and a running simulator or emulator with the
+app installed. On Android, run `adb reverse tcp:8000 tcp:8000` first and use a debug build.
+
 ## How vowel marks are chosen
 
 1. A language model predicts how each sentence is pronounced, from context.
@@ -60,8 +78,8 @@ server address in Settings.
    predicted sounds are kept.
 
 Your words are never changed. Numbers are written out, and commas are added between long clauses
-so the voice can pause. Marks you
-type yourself are kept, and corrections can be saved to a dictionary.
+so the voice can pause. Marks you type yourself are kept, and corrections can be saved to a
+dictionary.
 
 ## Models
 

@@ -1,0 +1,167 @@
+// Clicks through the whole app in Chrome, against a real server with an empty data folder.
+// Usage: node e2e/click-through.mjs <url> <access code> [folder for screenshots]
+import { chromium } from 'playwright-core';
+
+const [url, code, shots] = process.argv.slice(2);
+if (!url || !code) throw new Error('Usage: node e2e/click-through.mjs <url> <access code> [screenshot folder]');
+const browser = await chromium.launch({ channel: 'chrome', headless: true });
+const page = await browser.newPage({ viewport: { width: 430, height: 930 } });
+page.setDefaultTimeout(20_000);
+const problems = [];
+page.on('pageerror', (e) => problems.push(String(e)));
+page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
+
+const button = (name) => page.getByRole('button', { name, exact: true }).last();
+const script = () => page.getByLabel('Script').last();
+const shot = (name) => shots && page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
+const expect = (ok, what) => {
+  if (!ok) throw new Error(what);
+};
+async function step(name, action) {
+  try {
+    await action();
+    console.log('ok  ', name);
+  } catch (e) {
+    console.log('FAIL', name, String(e).split('\n')[0]);
+    await shot('fail');
+    await browser.close();
+    process.exit(1);
+  }
+}
+/** Speaks a line and returns what was sent to the server. */
+async function listen(line) {
+  const [request] = await Promise.all([
+    page.waitForRequest((r) => r.url().endsWith('/api/preview')),
+    button(`Listen to line ${line}`).click(),
+  ]);
+  await page.waitForResponse((r) => r.url().includes('/previews/') && r.status() < 300);
+  await button(`Stop line ${line}`).waitFor();
+  await button(`Listen to line ${line}`).waitFor(); // it ends by itself
+  return request.postDataJSON().script;
+}
+
+await page.goto(url);
+await step('connect', async () => {
+  await button('Settings').click();
+  await page.getByLabel('Access code').fill(code);
+  await button('Connect').click();
+  await button('New episode').click();
+});
+await step('import a file', async () => {
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('Import a file').click()]);
+  await chooser.setFiles({ name: 'قسمت.txt', mimeType: 'text/plain', buffer: Buffer.from('رضا: سلام\r\nامیر: خوبی') });
+  await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'رضا: سلام\nامیر: خوبی'));
+  expect((await page.getByLabel('Title').inputValue()) === 'قسمت', 'title from the file name');
+});
+await step('write, with a pause at the cursor', async () => {
+  await button('Add Amir line').click();
+  expect((await script().inputValue()).endsWith('\nامیر: '), 'host line');
+  await script().fill('رضا: این کتاب جدید دوست من است.\nامیر: آن مرد گل قرمز خرید.\nآن مرد رفت.');
+  await script().press('ArrowUp');
+  await script().press('ArrowUp');
+  await script().press('ArrowUp'); // the first line's start
+  for (let i = 0; i < 8; i += 1) await script().press('ArrowLeft'); // forward in Persian
+  await button('Add pause').click();
+  expect((await script().inputValue()).startsWith('رضا: این [مکث ۲] کتاب'), await script().inputValue());
+  await shot('new');
+  await button('Add vowel marks').click();
+});
+await step('listen to a line in Review', async () => {
+  await button('Listen to line 2').waitFor({ timeout: 60_000 });
+  expect((await listen(2)).startsWith('امیر: '), 'host of the line');
+  await shot('review');
+});
+await step('generate and play', async () => {
+  await button('Generate audio').click();
+  await button('Play').waitFor({ timeout: 60_000 });
+  await button('Play').click();
+  await button('Pause').waitFor();
+});
+await step('listening to a line pauses the episode', async () => {
+  await listen(2);
+  await button('Play').waitFor();
+});
+await step('fix a word, hear it, undo', async () => {
+  await button('گلِ').click();
+  await page.getByLabel('Letter گ').click();
+  await page.getByLabel('Vowel e, kasra').click();
+  await button('Use this').click();
+  await button('گِلِ').waitFor();
+  expect((await listen(2)).includes('گِلِ'), 'the fixed word is spoken');
+  await button('Undo changes').click();
+  await button('گلِ').waitFor();
+});
+await step('pause after a word, change it, remove it', async () => {
+  await button('خرید').click();
+  await button('Add pause after').click();
+  await button('[مکث ۲]').click();
+  await button('5 seconds').click();
+  await page.getByText('خرید. [مکث ۵]').waitFor();
+  await button('[مکث ۵]').click();
+  await button('Remove pause').click();
+  await button('[مکث ۵]').waitFor({ state: 'detached' });
+  await button('Undo changes').click();
+});
+await step('change the host of one line only', async () => {
+  await button('Line 2, host Amir. Change host').click();
+  await button('Give to Reza').click();
+  await button('Line 2, host Reza. Change host').waitFor();
+  await button('Line 3, host Amir. Change host').waitFor();
+  await button('Undo changes').click();
+});
+await step('find and replace, marks ignored and ezafe kept', async () => {
+  await button('Find and replace').click();
+  await page.getByLabel('Find', { exact: true }).fill('مرد');
+  await page.getByText('Found 2.').waitFor();
+  await page.getByLabel('Find', { exact: true }).fill('گل');
+  await page.getByLabel('Replace with').fill('سیب');
+  await page.getByText('Found 1.').waitFor();
+  await button('Replace all').click();
+  await button('سیبِ').waitFor();
+  await shot('replace');
+  await button('Find and replace').click();
+});
+await step('update the audio', async () => {
+  await button('Edit text').click();
+  await script().fill(`${await script().inputValue()}\nرضا: خانه بزرگ ما`);
+  await Promise.all([page.waitForRequest((r) => r.method() === 'PUT'), button('Update audio').click()]);
+  await button('Play').waitFor({ timeout: 60_000 });
+  await button('Fix words').click();
+  await button('خانهٔ').waitFor();
+});
+await step('new audio is requested', async () => {
+  await Promise.all([page.waitForRequest((r) => r.url().includes('/audio?v=1')), page.reload()]);
+  await button('Play').click();
+  await button('Pause').waitFor();
+});
+await step('restore an earlier version', async () => {
+  await button('Earlier versions').click();
+  await shot('versions');
+  await button('Restore').click();
+  await button('گلِ').waitFor();
+  await button('Update audio').click();
+  await page.waitForRequest((r) => r.url().includes('/audio?v=2'), { timeout: 60_000 });
+  await button('گلِ').waitFor();
+  await shot('episode');
+});
+await step('delete', async () => {
+  page.once('dialog', (d) => d.accept());
+  await button('Delete').click();
+  await page.getByText('No episodes yet').waitFor();
+});
+await step('skip marks', async () => {
+  await button('New episode').click();
+  await script().fill('کتاب من خوب است');
+  await button('Skip and generate audio').click();
+  await button('Play').waitFor({ timeout: 60_000 });
+  await button('کتاب').waitFor();
+  page.once('dialog', (d) => d.accept());
+  await button('Delete').click();
+  await page.getByText('No episodes yet').waitFor();
+});
+await browser.close();
+if (problems.length) {
+  console.log('Browser errors:', problems);
+  process.exit(1);
+}
+console.log('no browser errors');

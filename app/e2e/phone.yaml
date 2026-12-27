@@ -1,0 +1,68 @@
+# The main flow on an iPhone simulator or Android emulator, against a server with one episode:
+#   maestro test -e URL=http://127.0.0.1:8123 -e CODE=<access code> e2e/phone.yaml
+appId: com.aminnoura.podcast
+---
+- launchApp:
+    clearState: true
+- tapOn: "Settings"
+- tapOn: "Server address"
+- eraseText: 60
+- inputText: ${URL}
+- tapOn: "Access code"
+- inputText: ${CODE}
+- hideKeyboard
+- tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "New episode"
+    timeout: 20000
+# Make an episode. Maestro can't type Persian on Android, so this text is Latin.
+- tapOn: "New episode"
+- tapOn: "Add Amir line"
+- tapOn: "Script"
+- inputText: "salam"
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Add pause"
+- tapOn: "Add pause"
+- scrollUntilVisible:
+    element: "Skip and generate audio"
+- tapOn: "Skip and generate audio"
+- extendedWaitUntil:
+    visible: "Play"
+    timeout: 60000
+- takeScreenshot: ${SHOTS}/made
+- tapOn: "Play"
+- extendedWaitUntil:
+    visible: "Pause"
+    timeout: 10000
+# Edit it.
+- scrollUntilVisible:
+    element: "Listen to line 1"
+- tapOn: "Listen to line 1"
+- extendedWaitUntil:
+    visible: "Stop line 1"
+    timeout: 20000
+- extendedWaitUntil:
+    visible: "Listen to line 1"
+    timeout: 20000
+- tapOn: "Line 1, host Amir. Change host"
+- tapOn: "Give to Reza"
+- assertVisible: "Line 1, host Reza. Change host"
+- scrollUntilVisible:
+    element: "Update audio"
+    direction: UP
+- tapOn: "Update audio"
+- extendedWaitUntil:
+    visible: "Play"
+    timeout: 60000
+- scrollUntilVisible:
+    element: "Earlier versions"
+- tapOn: "Earlier versions"
+- extendedWaitUntil:
+    visible: "Restore"
+    timeout: 10000
+- takeScreenshot: ${SHOTS}/versions
+- tapOn: "Restore"
+- scrollUntilVisible:
+    element: "Line 1, host Amir. Change host"
+    direction: UP

@@ -4,3 +4,4 @@ llama-cpp-python==0.3.38
 fastapi==0.169.0
 numpy==2.5.5
 uvicorn[standard]==0.58.0
+defusedxml==0.7.1

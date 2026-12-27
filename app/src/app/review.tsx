@@ -61,6 +61,7 @@ export default function Review() {
         api={api}
         script={script}
         original={draft.script}
+        speed={draft.speed}
         hint="Highlighted words got new marks. Tap any word to change how it is read."
         onChange={setEdited}
       />

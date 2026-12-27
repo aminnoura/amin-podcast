@@ -1,13 +1,18 @@
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
-import { Button, Note, Row } from '@/components/ui';
+import { Button, Note, Row, Sheet } from '@/components/ui';
 import { MARKS, fromLetters, hasMarks, toLetters, withoutEzafe } from '@/lib/marks';
 import { useTheme } from '@/lib/theme';
 
-type Props = { word: string; onCancel: () => void; onSave: (word: string, remember: boolean) => void };
+type Props = {
+  word: string;
+  onCancel: () => void;
+  onSave: (word: string, remember: boolean) => void;
+  onAddPause: () => void;
+};
 
-export function WordEditor({ word, onCancel, onSave }: Props) {
+export function WordEditor({ word, onCancel, onSave, onAddPause }: Props) {
   const theme = useTheme();
   const [letters, setLetters] = useState(() => toLetters(word));
   const [selected, setSelected] = useState(0);
@@ -19,10 +24,7 @@ export function WordEditor({ word, onCancel, onSave }: Props) {
     setLetters((old) => old.map((letter, i) => (i === selected ? { ...letter, marks: mark } : letter)));
 
   return (
-    <Modal transparent animationType="fade" onRequestClose={onCancel}>
-      <View style={styles.backdrop}>
-        <View style={[styles.sheet, { backgroundColor: theme.background }]}>
-          <ScrollView contentContainerStyle={styles.content}>
+    <Sheet onClose={onCancel}>
             <Text style={[styles.word, { color: theme.text }]}>{result}</Text>
             <Note>Tap a letter, then the vowel that follows it. For ezafe, put e on the last letter.</Note>
             <View style={styles.letters}>
@@ -66,19 +68,14 @@ export function WordEditor({ word, onCancel, onSave }: Props) {
             </View>
             <Row>
               <Button kind="primary" title="Use this" onPress={() => onSave(result, remember && canRemember)} />
+              <Button title="Add pause after" onPress={onAddPause} />
               <Button title="Cancel" onPress={onCancel} />
             </Row>
-          </ScrollView>
-        </View>
-      </View>
-    </Modal>
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 16 },
-  sheet: { borderRadius: 16, width: '100%', maxWidth: 480, maxHeight: '90%', alignSelf: 'center' },
-  content: { padding: 20, gap: 16 },
   word: { fontSize: 34, lineHeight: 64, textAlign: 'center', writingDirection: 'rtl' },
   letters: { flexDirection: 'row-reverse', flexWrap: 'wrap', gap: 6, justifyContent: 'center' },
   letter: { minWidth: 44, minHeight: 56, borderWidth: 2, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },

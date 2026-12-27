@@ -4,6 +4,7 @@ import { Platform, StyleSheet, Text } from 'react-native';
 
 import { Player } from '@/components/player';
 import { ScriptEditor } from '@/components/script-editor';
+import { Versions } from '@/components/versions';
 import { Button, Card, Note, Progress, Row, Screen } from '@/components/ui';
 import type { FullEpisode } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
@@ -137,9 +138,11 @@ export default function EpisodeScreen() {
             api={api}
             script={edited ?? episode.script}
             original={episode.script}
+            speed={episode.speed}
             hint="Heard a mistake? Tap the word to fix how it is read, then update the audio."
             onChange={setEdited}
           />
+          <Versions api={api} episode={episode} onRestore={setEdited} />
         </>
       )}
     </Screen>

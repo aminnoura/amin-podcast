@@ -1,10 +1,11 @@
 import Slider from '@react-native-community/slider';
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { Button, Note, Row } from '@/components/ui';
 import { clock } from '@/lib/format';
+import { release, takeOver } from '@/lib/now-playing';
 import { useTheme } from '@/lib/theme';
 
 export function Player({ url, duration }: { url: string; duration: number }) {
@@ -20,11 +21,15 @@ export function Player({ url, duration }: { url: string; duration: number }) {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
 
+  const stop = useCallback(() => player.pause(), [player]);
+  useEffect(() => () => release(stop), [stop]);
+
   const seek = (seconds: number) => player.seekTo(Math.max(0, Math.min(total, seconds))).catch(() => setError(true));
   const toggle = async () => {
     setError(false);
     if (status.playing) return player.pause();
     if (total - status.currentTime < 0.3) await seek(0);
+    takeOver(stop);
     player.play();
   };
 

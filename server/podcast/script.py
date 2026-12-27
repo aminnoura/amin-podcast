@@ -80,10 +80,20 @@ def _expand_number(match: re.Match) -> str:
 _NUMBER = re.compile(r"(?<![A-Za-z\d])(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))?(\s?[%٪])?(?![A-Za-z\d])")
 
 
+# [مکث ۲] or [pause 2]: a silence of that many seconds.
+PAUSE = re.compile(r"(\[\s*(?:مکث|pause)\s*[\d.٫]*\s*\])", re.IGNORECASE)
+MAX_PAUSE = 10.0
+
+
+def pause_seconds(tag: str) -> float:
+    number = re.search(r"\d+(?:\.\d+)?", tag.translate(_CHARS).replace("٫", "."))
+    return min(float(number.group()), MAX_PAUSE) if number else 1.0
+
+
 def normalize(text: str) -> str:
-    text = text.replace("\r\n", "\n").translate(_CHARS)
-    text = _NUMBER.sub(_expand_number, text)
-    return re.sub(r"[ \t]+", " ", text).strip()
+    parts = PAUSE.split(text.replace("\r\n", "\n"))
+    parts[::2] = [_NUMBER.sub(_expand_number, part.translate(_CHARS)) for part in parts[::2]]
+    return re.sub(r"[ \t]+", " ", "".join(parts)).strip()
 
 
 _ALIASES = {alias: voice for voice in VOICES for alias in voice.aliases}
@@ -112,6 +122,34 @@ def parse_lines(script: str) -> list[Line]:
     return lines
 
 
-def turns(script: str) -> list[tuple[str, str]]:
-    """(voice id, text) for each non-empty line."""
-    return [(line.voice_id, line.text.strip()) for line in parse_lines(script) if re.search(r"\w", line.text)]
+@dataclass(frozen=True)
+class Speech:
+    line: int
+    voice_id: str
+    text: str  # one sentence, exactly as in the script
+
+
+@dataclass(frozen=True)
+class Pause:
+    seconds: float
+
+
+_SENTENCE = re.compile(r".+?(?:[.!?؟…]+[»\")]*(?=\s)|$)")
+
+
+def items(script: str) -> list[Speech | Pause]:
+    """What to play, in order: sentences and placed pauses."""
+    out: list[Speech | Pause] = []
+    for number, line in enumerate(parse_lines(script)):
+        for part in PAUSE.split(line.text):
+            if PAUSE.fullmatch(part):
+                out.append(Pause(pause_seconds(part)))
+                continue
+            for sentence in _SENTENCE.findall(part):
+                if re.search(r"\w", sentence):
+                    out.append(Speech(number, line.voice_id, sentence.strip()))
+    return out
+
+
+def has_speech(script: str) -> bool:
+    return any(isinstance(item, Speech) for item in items(script))

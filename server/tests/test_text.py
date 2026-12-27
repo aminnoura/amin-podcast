@@ -3,7 +3,7 @@ import pytest
 from podcast.diacritize import Diacritizer
 from podcast.espeak import sounds
 from podcast.phrasing import add_commas
-from podcast.script import join_and, normalize, number_to_words, strip_marks, turns
+from podcast.script import Pause, Speech, items, join_and, normalize, number_to_words, strip_marks
 
 # Sentence -> what the pronunciation model answered, so tests don't need the 400 MB model.
 ANSWERS = {
@@ -56,6 +56,10 @@ def test_unusable_prediction_leaves_text_alone():
     assert mark("خانه بزرگ", answers={"خانه بزرگ": "zzz qqq"}) == "خانه بزرگ"
 
 
+def turns(script):
+    return [(i.voice_id, i.text) for i in items(script) if isinstance(i, Speech)]
+
+
 def test_turns():
     script = "سلام\nامیر: خوبی؟\nادامه حرف\n\nReza: بله\nنکته: مهم"
     assert turns(script) == [
@@ -96,3 +100,14 @@ def test_spoken_and():
 ])
 def test_commas_between_clauses(text, expected):
     assert add_commas(text) == expected
+
+
+def test_pauses():
+    script = "رضا: سلام [مکث ۲] خوبی؟ بله.\n[pause 1.5]\nامیر: [مکث ۹۹] سلام"
+    got = [i.seconds if isinstance(i, Pause) else i.text for i in items(script)]
+    assert got == ["سلام", 2.0, "خوبی؟", "بله.", 1.5, 10.0, "سلام"]
+    assert normalize("سال ۵ [مکث ۲]") == "سال پنج [مکث ۲]"
+
+
+def test_pauses_survive_marking():
+    assert mark("خانه بزرگ [مکث ۲] خانه بزرگ") == "خانهٔ بزرگ [مکث ۲] خانهٔ بزرگ"

@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -11,7 +12,7 @@ CODE = {"X-Access-Code": "secret"}
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    def fake_speak(script, out, speed, progress, cancelled):
+    def fake_speak(script, out, speed=1, progress=None, cancelled=None, cache=None, timeline=None):
         if "خطا" in script:
             raise RuntimeError
         out.write_bytes(b"0123456789")
@@ -119,3 +120,63 @@ def test_marks_can_be_skipped(client):
     assert wait(client, url)["script"] == "سلام"
     client.put(url, json={"script": "سلام\nسلام دوست"}, headers=CODE)
     assert wait(client, url)["script"] == "سلام\nسلام دوست"
+
+
+def test_versions_can_be_restored(client):
+    made = client.post("/api/episodes", json={"script": "کتابِ من", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    for script in ["دوستِ من", "کتابِ من"]:
+        client.put(url, json={"script": script}, headers=CODE)
+        wait(client, url)
+    assert [v["script"] for v in client.get(url + "/versions", headers=CODE).json()] == ["دوستِ من", "کتابِ من"]
+    for i in range(12):
+        client.put(url, json={"script": f"متنِ {'الف' * (i + 1)}"}, headers=CODE)
+        wait(client, url)
+    assert len(client.get(url + "/versions", headers=CODE).json()) == 10
+    assert client.get(url + "/versions").status_code == 401
+
+
+def test_restoring_unmarked_text_does_not_mark_it(client):
+    client.put("/api/dictionary", json={"marked": "سَلام"}, headers=CODE)
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    for script in ["دوستِ من", "سلام"]:
+        client.put(url, json={"script": script}, headers=CODE)
+        assert wait(client, url)["script"] == script
+
+
+def test_only_new_words_are_marked():
+    old = ["رضا: سلام دوست\nکتابِ من"]
+    assert main.lines_to_mark(old, "امیر: سلام [مکث ۲] دوست\nکتاب من\nرضا: خانه\n[مکث ۲]") == [2]
+
+
+def test_preview(client):
+    made = client.post("/api/preview", json={"script": "امیر: سلام"}, headers=CODE)
+    assert made.status_code == 200
+    assert client.get(f"/api/previews/{made.json()['id']}/audio").content == b"0123456789"
+    assert client.post("/api/preview", json={"script": "سلام"}).status_code == 401
+    assert client.post("/api/preview", json={"script": "[مکث ۲]"}, headers=CODE).status_code == 422
+    assert client.get("/api/previews/" + "0" * 32 + "/audio").status_code == 404
+
+
+def test_import(client):
+    assert client.post("/api/import", content="رضا: سلام".encode(), headers=CODE).json() == {"script": "رضا: سلام"}
+    assert client.post("/api/import", content=b"x").status_code == 401
+    assert client.post("/api/import", content=b"a" * 5_000_001, headers=CODE).status_code == 413
+    assert client.post("/api/import", content=b"a" * 20_001, headers=CODE).status_code == 422
+
+
+def test_episode_from_before_this_version_still_opens(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "speak", lambda *args, **kwargs: 1.0)
+    store = Store(tmp_path)
+    old = {"id": "a" * 32, "title": "t", "script": "سلام", "speed": 1.0, "marked": True, "status": "done",
+           "progress": 1.0, "duration": 1.0, "error": None, "created": 1.0}
+    (tmp_path / "episodes" / f"{old['id']}.json").write_text(json.dumps(old))
+    store.audio(old["id"]).write_bytes(b"x")
+    with TestClient(main.create_app(tmp_path, "secret", predict=lambda s: "salAm")) as c:
+        assert len(c.get("/api/episodes", headers=CODE).json()) == 1
+        assert c.get(f"/api/episodes/{old['id']}/versions", headers=CODE).json() == []
+        assert c.put(f"/api/episodes/{old['id']}", json={"script": "سلام دوست"}, headers=CODE).json()["revision"] == 1
+        wait(c, f"/api/episodes/{old['id']}")  # or the job would outlive the fake speech

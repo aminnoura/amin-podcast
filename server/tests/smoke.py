@@ -1,5 +1,6 @@
 """Creates a real episode in a running container. Usage: smoke.py <container name> [repeats]"""
 import json
+import re
 import subprocess
 import sys
 import time
@@ -45,7 +46,8 @@ def finish(path, limit=900):
 
 
 container = sys.argv[1]
-script = SCRIPT * int(sys.argv[2] if len(sys.argv) > 2 else 5)
+# Every copy gets its own numbers: a repeated sentence would come from the cache.
+script = SCRIPT + "".join(re.sub(r"([.!])", rf" {i + 20}\1", SCRIPT) for i in range(1, int(sys.argv[2] if len(sys.argv) > 2 else 5)))
 ready()
 assert b"_expo" in call("/"), "web app missing"
 try:
@@ -60,6 +62,12 @@ made = call("/api/episodes", "POST", {"title": "smoke", "script": marked["script
 episode, seconds = finish(f"/api/episodes/{made['id']}")
 print(f"{episode['duration']:.0f} s of audio made in {seconds:.0f} s")
 assert len(call(f"/api/episodes/{made['id']}/audio")) > episode["duration"] * 10_000
+call(f"/api/episodes/{made['id']}", "PUT", {"script": marked["script"].replace("جالبی", "خوبی", 1)})
+_, update_seconds = finish(f"/api/episodes/{made['id']}")
+print(f"one word updated in {update_seconds:.0f} s")
+assert update_seconds < seconds * 0.7, "an update should not speak everything again"
+preview = call("/api/preview", "POST", {"script": "امیر: سَلام"})
+assert len(call(f"/api/previews/{preview['id']}/audio")) > 1000
 peak = subprocess.run(["docker", "exec", container, "cat", "/sys/fs/cgroup/memory.peak"], capture_output=True, text=True)
 print(f"peak memory {int(peak.stdout or 0) / 1e6:.0f} MB")
 subprocess.run(["docker", "restart", container], check=True, capture_output=True)

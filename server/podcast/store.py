@@ -1,4 +1,6 @@
 """Episodes and the pronunciation dictionary, kept as plain files in the data folder."""
+from __future__ import annotations
+
 import json
 import re
 import threading
@@ -6,6 +8,7 @@ import time
 import uuid
 from pathlib import Path
 
+MAX_VERSIONS = 10
 _ID = re.compile(r"[0-9a-f]{32}")
 
 
@@ -13,6 +16,8 @@ class Store:
     def __init__(self, root: Path):
         self.root = root
         self.episodes = root / "episodes"
+        self.versions = root / "versions"
+        self.versions.mkdir(parents=True, exist_ok=True)
         self.episodes.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         for episode in self.list():
@@ -63,7 +68,24 @@ class Store:
                 return False
             self._path(episode_id).unlink()
             self.audio(episode_id).unlink(missing_ok=True)
+            self.timeline(episode_id).unlink(missing_ok=True)
+            (self.versions / f"{episode_id}.json").unlink(missing_ok=True)
             return True
+
+    def timeline(self, episode_id: str) -> Path:
+        return self.episodes / f"{episode_id}.timeline"
+
+    def list_versions(self, episode_id: str) -> list[dict]:
+        """Earlier scripts, newest first."""
+        path = self.versions / f"{episode_id}.json"
+        with self._lock:
+            return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+    def keep_version(self, episode: dict) -> None:
+        with self._lock:
+            kept = [v for v in self.list_versions(episode["id"]) if v["script"] != episode["script"]]
+            entry = {"script": episode["script"], "saved": time.time()}
+            self._write(self.versions / f"{episode['id']}.json", [entry, *kept][:MAX_VERSIONS])
 
     def dictionary(self) -> dict[str, str]:
         path = self.root / "dictionary.json"

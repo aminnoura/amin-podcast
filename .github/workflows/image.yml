@@ -21,7 +21,9 @@ jobs:
           context: .
           platforms: linux/amd64
           load: true
-          tags: ghcr.io/${{ github.repository }}:latest
+          tags: |
+            ghcr.io/${{ github.repository }}:latest
+            ghcr.io/${{ github.repository }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
       - name: Test with 1.25 cores and 4 GB
@@ -30,4 +32,5 @@ jobs:
           docker run -d --name podcast --cpus 1.25 --memory 4g -p 8000:8000 \
             -e ACCESS_CODE=smoke-test ghcr.io/${{ github.repository }}:latest
           python3 -u server/tests/smoke.py podcast || { docker logs podcast | tail -40; exit 1; }
-      - run: docker push ghcr.io/${{ github.repository }}:latest
+      # The commit tag allows going back to an earlier version.
+      - run: docker push --all-tags ghcr.io/${{ github.repository }}
