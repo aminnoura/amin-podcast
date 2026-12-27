@@ -25,7 +25,7 @@ from .script import DEFAULT_CAST, PAUSE, Cast, has_speech, normalize, parse_line
 from .sound import Sound
 from .store import Store
 from .synth import Cache, Cancelled, speak
-from .voices import G2P_MODEL, VOICES
+from .voices import G2P_MODEL, VOICES, needs_marks
 
 log = logging.getLogger("uvicorn.error")
 MAX_SCRIPT = 20_000
@@ -65,7 +65,7 @@ def lines_to_mark(old: list[str], new: str, cast: Cast = DEFAULT_CAST) -> list[i
 
     known = {words(line.text) for script in old for line in parse_lines(script, cast)}
     return [i for i, line in enumerate(parse_lines(new, cast))
-            if strip_marks(line.text) == line.text and words(line.text) not in known and has_speech(line.text, cast)]
+            if needs_marks(line.voice_id) and strip_marks(line.text) == line.text and words(line.text) not in known and has_speech(line.text, cast)]
 
 
 class PreviewIn(BaseModel):
@@ -229,7 +229,8 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
 
     @api.get("/voices")
     def voices():
-        return [{"id": v.id, "label": v.label, "scriptName": v.script_name, "aliases": v.aliases} for v in VOICES]
+        return [{"id": v.id, "label": v.label, "scriptName": v.script_name, "aliases": v.aliases}
+                for v in VOICES if v.available]
 
     @api.post("/diacritize", status_code=202)
     def diacritize(body: ScriptIn):

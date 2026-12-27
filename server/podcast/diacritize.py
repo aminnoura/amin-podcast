@@ -12,7 +12,7 @@ from itertools import combinations
 from .espeak import simplify, sounds
 from .phrasing import add_commas
 from .script import DEFAULT_CAST, MARKS, PAUSE, Cast, normalize, parse_lines, strip_marks
-from .voices import THREADS
+from .voices import THREADS, needs_marks
 
 FATHA, DAMMA, KASRA, HAMZA = "\u064e", "\u064f", "\u0650", "\u0654"
 ZWNJ = "\u200c"
@@ -241,17 +241,17 @@ class Diacritizer:
             parts = PAUSE.split(text)
             return [c for i, part in enumerate(parts) if part for c in ([part] if i % 2 else _chunks(add_commas(part)))]
 
-        lines = [(line.label, split(line.text)) for line in parse_lines(normalize(script), cast)]
-        total = sum(len(chunks) for _, chunks in lines)
+        lines = [(line.label, split(line.text) if needs_marks(line.voice_id) else [], line.text) for line in parse_lines(normalize(script), cast)]
+        total = sum(len(chunks) for _, chunks, _ in lines)
         done, out = 0, []
-        for label, chunks in lines:
+        for label, chunks, text in lines:
             marked = []
             for chunk in chunks:
                 is_pause = PAUSE.fullmatch(chunk)
                 marked.append(chunk if is_pause else self.mark_sentence(chunk, dictionary or {}))
                 done += 1
                 progress(done / total)
-            out.append(label + "".join(marked))
+            out.append(label + ("".join(marked) if chunks else text))
         return "\n".join(out)
 
 

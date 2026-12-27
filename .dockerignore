@@ -10,5 +10,6 @@ app/android
 **/.env.*
 server/models
 server/.venv
+server/.venv-vox
 server/data
 **/__pycache__

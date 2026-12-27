@@ -104,7 +104,7 @@ export function createApi({ url, code }: Connection) {
     /** Returns a link that works for ten minutes. */
     preview: async (script: string, speed: number, sound: Sound) => {
       if (script.length > 2_000) throw new ApiError('This line is too long to play on its own.', 0);
-      const { id } = await call<{ id: string }>('/preview', 'POST', { script, speed, sound });
+      const { id } = await call<{ id: string }>('/preview', 'POST', { script, speed, sound }, 300);
       return `${base}/previews/${id}/audio`;
     },
     retry: (id: string) => call<FullEpisode>(`/episodes/${id}/retry`, 'POST'),

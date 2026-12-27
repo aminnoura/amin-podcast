@@ -11,7 +11,7 @@ them, and [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the resul
 - Find and replace, with or without vowel marks.
 - Restore any of the last ten versions of a script.
 - Import a `.txt` or `.docx` file.
-- Use your own host names, each with one of four voices and its own speed.
+- Use your own host names, each with one of the voices and its own speed.
 - Add your own intro, outro and background music, and choose a calm or lively style.
 - Follow the text while listening, jump between chapters, and use the speed control, the sleep timer
   and the lock-screen controls.
@@ -45,6 +45,24 @@ ACCESS_CODE=choose-a-long-random-value .venv/bin/uvicorn podcast.main:app --port
 ```
 
 Every request except audio and `/api/health` needs the header `X-Access-Code`.
+
+### Amin's own voice (optional)
+
+The host `امین` (Amin) copies a real voice from one recording with
+[VoxCPM2](https://github.com/OpenBMB/VoxCPM) and a
+[Persian LoRA](https://huggingface.co/paksaz/VoxCPM2-Persian). It needs an Apple Silicon Mac, `uv`
+and about 7 GB, so it can't run in the Docker image. Servers without it don't show it.
+
+```sh
+./setup_amin_vox.sh <path to the "amin vox" model folder>
+```
+
+- It sounds more natural than the Piper voices but is slow: a minute of speech takes a few minutes.
+  Sentences that didn't change are not spoken again.
+- Vowel marks are not added to its lines. Marks you type yourself are kept. The calm and lively
+  styles don't change it.
+- The LoRA is licensed CC BY-NC 4.0, so use this voice only for non-commercial episodes.
+- The recording stays in `server/models/amin_vox`, which Git and Docker ignore.
 
 ## Run the app
 

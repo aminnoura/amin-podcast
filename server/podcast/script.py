@@ -110,7 +110,7 @@ class Host:
 
 
 Cast = dict[str, Host]  # by host_key
-DEFAULT_CAST: Cast = {alias: Host(voice.id) for voice in VOICES for alias in voice.aliases}
+DEFAULT_CAST: Cast = {alias: Host(voice.id) for voice in VOICES if voice.available for alias in voice.aliases}
 _LABEL = re.compile(r"^\s*([^:：\[\]]{1,60}?)\s*[:：]\s*")
 
 

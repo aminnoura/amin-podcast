@@ -10,7 +10,7 @@ import numpy as np
 import onnxruntime
 from piper_tts import PiperVoice, SynthesisConfig
 
-from . import espeak
+from . import espeak, vox
 from .chapters import write_chapters
 from .mix import MUSIC_RATE, Bed, decode_music, double_rate, jingle, level, limit
 from .script import Chapter, Pause, Speech, items, join_and, normalize
@@ -22,7 +22,8 @@ SENTENCE_PAUSE, TURN_PAUSE, CHAPTER_PAUSE = 0.45, 0.8, 1.5  # seconds
 CACHE_BYTES = 1_000_000_000
 # How much the voice varies, how much its rhythm varies, and how much slower it is.
 STYLES = {"calm": (0.5, 0.333, 1.0), "lively": (0.667, 0.8, 1.05)}
-_MODELS = {v.id: v.path for v in VOICES}
+_MODELS = {v.id: v.path for v in VOICES if not v.is_vox}
+_VOX = {v.id: v for v in VOICES if v.is_vox}
 _loaded: dict[str, PiperVoice] = {}
 # Held for one sentence at a time, so a preview can slip in while an episode is being made.
 _SPEAKING = threading.Lock()
@@ -91,6 +92,8 @@ def say(voice_id: str, text: str, speed: float, cache: Cache | None = None, styl
     """One sentence as samples between -1 and 1."""
     noise, rhythm, slower = STYLES[style]
     speed = min(max(speed, 0.5), 2.0)
+    if voice_id in _VOX:  # slow, so it has its own lock
+        return vox.say(_VOX[voice_id], text, speed, SAMPLE_RATE, cache)
     with _SPEAKING:
         voice = _voice(voice_id)
         with espeak.LOCK:
