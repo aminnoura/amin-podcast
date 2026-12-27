@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View, type ScrollViewInstance } from 'react-native';
 
 import type { Timeline } from '@/lib/api';
 import { useTheme } from '@/lib/theme';
@@ -10,7 +10,7 @@ type Props = { timeline: Timeline; position: number; onSeek: (seconds: number) =
 /** The script beside the audio: the current sentence is marked, and a tap jumps to a sentence. */
 export function Transcript({ timeline, position, onSeek }: Props) {
   const theme = useTheme();
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   const tops = useRef(new Map<number, number>());
   const blocks = useMemo(() => blocksOf(timeline), [timeline]);
   const current = currentIndex(timeline.sentences, position);
