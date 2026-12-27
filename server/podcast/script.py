@@ -1,0 +1,107 @@
+"""Text clean-up and splitting a script into speaker turns."""
+import re
+from dataclasses import dataclass
+
+from .voices import DEFAULT_VOICE, VOICES
+
+MARKS = "\u064b\u064c\u064d\u064e\u064f\u0650\u0651\u0652\u0654\u0670"
+_MARKS_RE = re.compile(f"[{MARKS}]")
+_CHARS = str.maketrans(
+    {"ي": "ی", "ى": "ی", "ك": "ک", "ة": "ه", "ۀ": "ه\u0654", "ـ": None, "\u200f": None, "\u200e": None, "\ufeff": None}
+    | {c: str(i) for i, c in enumerate("۰۱۲۳۴۵۶۷۸۹")}
+    | {c: str(i) for i, c in enumerate("٠١٢٣٤٥٦٧٨٩")}
+)
+
+_ONES = "صفر یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده چهارده پانزده شانزده هفده هجده نوزده".split()
+_TENS = "_ _ بیست سی چهل پنجاه شصت هفتاد هشتاد نود".split()
+_HUNDREDS = "_ صد دویست سیصد چهارصد پانصد ششصد هفتصد هشتصد نهصد".split()
+_SCALES = ("", "هزار", "میلیون", "میلیارد", "تریلیون")
+
+
+def strip_marks(text: str) -> str:
+    return _MARKS_RE.sub("", text)
+
+
+def _under_thousand(n: int) -> str:
+    parts = []
+    if n >= 100:
+        parts.append(_HUNDREDS[n // 100])
+        n %= 100
+    if n >= 20:
+        parts.append(_TENS[n // 10])
+        n %= 10
+    if n:
+        parts.append(_ONES[n])
+    return " و ".join(parts)
+
+
+def number_to_words(n: int) -> str:
+    if n == 0:
+        return _ONES[0]
+    parts = []
+    scale = 0
+    while n:
+        n, group = divmod(n, 1000)
+        if group:
+            words = _under_thousand(group)
+            if scale == 1 and group == 1:
+                words = _SCALES[1]  # 1000 is "hezar", not "yek hezar"
+            elif scale:
+                words += " " + _SCALES[scale]
+            parts.append(words)
+        scale += 1
+    return " و ".join(reversed(parts))
+
+
+def _expand_number(match: re.Match) -> str:
+    whole, fraction, percent = match.group(1), match.group(2), match.group(3)
+    digits = re.sub("[,٬]", "", whole)
+    # Phone numbers and codes: long, or written with a leading zero.
+    if len(digits) > 15 or (len(digits) > 1 and digits[0] == "0"):
+        words = " ".join(_ONES[int(d)] for d in digits)
+    else:
+        words = number_to_words(int(digits))
+    if fraction:
+        words += " ممیز " + " ".join(_ONES[int(d)] for d in fraction)
+    return words + (" درصد" if percent else "")
+
+
+# Digits glued to Latin letters (MP3, GPT4) are left for the English reader.
+_NUMBER = re.compile(r"(?<![A-Za-z\d])(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))?(\s?[%٪])?(?![A-Za-z\d])")
+
+
+def normalize(text: str) -> str:
+    text = text.replace("\r\n", "\n").translate(_CHARS)
+    text = _NUMBER.sub(_expand_number, text)
+    return re.sub(r"[ \t]+", " ", text).strip()
+
+
+_ALIASES = {alias: voice for voice in VOICES for alias in voice.aliases}
+_LABEL = re.compile(r"^\s*([^\s:：]+)\s*[:：]\s*")
+
+
+@dataclass(frozen=True)
+class Line:
+    voice_id: str
+    label: str  # the "name: " prefix exactly as written, or ""
+    text: str
+
+
+def parse_lines(script: str) -> list[Line]:
+    """One entry per script line. Lines without a known host name keep the current host."""
+    voice = DEFAULT_VOICE
+    lines = []
+    for raw in script.split("\n"):
+        label = ""
+        match = _LABEL.match(raw)
+        if match:
+            named = _ALIASES.get(strip_marks(match.group(1)).lower())
+            if named:
+                voice, label, raw = named, match.group(0), raw[match.end():]
+        lines.append(Line(voice.id, label, raw))
+    return lines
+
+
+def turns(script: str) -> list[tuple[str, str]]:
+    """(voice id, text) for each non-empty line."""
+    return [(line.voice_id, line.text.strip()) for line in parse_lines(script) if re.search(r"\w", line.text)]

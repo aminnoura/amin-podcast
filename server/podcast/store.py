@@ -1,0 +1,80 @@
+"""Episodes and the pronunciation dictionary, kept as plain files in the data folder."""
+import json
+import re
+import threading
+import time
+import uuid
+from pathlib import Path
+
+_ID = re.compile(r"[0-9a-f]{32}")
+
+
+class Store:
+    def __init__(self, root: Path):
+        self.root = root
+        self.episodes = root / "episodes"
+        self.episodes.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        for episode in self.list():
+            if episode["status"] in ("queued", "running"):
+                self.update(episode["id"], status="failed", error="The server restarted before this finished.")
+
+    @staticmethod
+    def _write(path: Path, data) -> None:
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        temp.replace(path)
+
+    def _path(self, episode_id: str) -> Path | None:
+        return self.episodes / f"{episode_id}.json" if _ID.fullmatch(episode_id) else None
+
+    def audio(self, episode_id: str) -> Path:
+        return self.episodes / f"{episode_id}.mp3"
+
+    def create(self, title: str, script: str, speed: float, marked: bool) -> dict:
+        episode = {"id": uuid.uuid4().hex, "title": title, "script": script, "speed": speed, "marked": marked,
+                   "status": "queued", "progress": 0.0, "duration": None, "error": None, "created": time.time()}
+        with self._lock:
+            self._write(self._path(episode["id"]), episode)
+        return episode
+
+    def get(self, episode_id: str) -> dict | None:
+        path = self._path(episode_id)
+        with self._lock:
+            return json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else None
+
+    def update(self, episode_id: str, **changes) -> dict | None:
+        with self._lock:
+            episode = self.get(episode_id)
+            if episode:
+                episode |= changes
+                self._write(self._path(episode_id), episode)
+            return episode
+
+    def list(self) -> list[dict]:
+        with self._lock:
+            found = [json.loads(p.read_text(encoding="utf-8")) for p in self.episodes.glob("*.json")]
+        return sorted(found, key=lambda e: e["created"], reverse=True)
+
+    def delete(self, episode_id: str) -> bool:
+        with self._lock:
+            if not self.get(episode_id):
+                return False
+            self._path(episode_id).unlink()
+            self.audio(episode_id).unlink(missing_ok=True)
+            return True
+
+    def dictionary(self) -> dict[str, str]:
+        path = self.root / "dictionary.json"
+        with self._lock:
+            return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+    def set_word(self, word: str, marked: str | None) -> dict[str, str]:
+        with self._lock:
+            words = self.dictionary()
+            if marked is None:
+                words.pop(word, None)
+            else:
+                words[word] = marked
+            self._write(self.root / "dictionary.json", words)
+            return words

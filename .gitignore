@@ -1,0 +1,25 @@
+# Large or generated
+server/models/
+server/.venv/
+server/data/
+samples/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+.expo/
+app/ios/
+app/android/
+expo-env.d.ts
+# Private
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*.p12
+*.key
+*.jks
+*.mobileprovision
+.DS_Store
+.claude/

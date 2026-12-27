@@ -1,0 +1,75 @@
+import pytest
+
+from podcast.diacritize import Diacritizer
+from podcast.espeak import sounds
+from podcast.script import normalize, number_to_words, strip_marks, turns
+
+# Sentence -> what the pronunciation model answered, so tests don't need the 400 MB model.
+ANSWERS = {
+    "این کتاب جدید دوست من است": "?in ketAb-e jadid dust-e man ?ast",
+    "او دیروز مرد": "?u diruz mord",
+    "آن مرد گل قرمز خرید": "?An mard gol-e qermez xarid",
+    "درباره هوش مصنوعی": "darbAreye-ye huS-e masnu?i",
+    "صدای خوب": "sedA-ye xub",
+    "خانه بزرگ": "xAne-ye bozorg",
+    "خانه علی": "xAne-ye ?ali",
+    "ما از Google استفاده می‌کنیم": "mA ?az gugle ?estefAde mikonim",
+}
+
+
+def mark(text, dictionary=None, answers=ANSWERS):
+    return Diacritizer(lambda s: answers[strip_marks(s)]).mark_script(text, dictionary)
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("این کتاب جدید دوست من است", "این کتابِ جدید دوستِ من است"),
+    ("او دیروز مرد", "او دیروز مُرد"),
+    ("آن مرد گل قرمز خرید", "آن مرد گلِ قرمز خرید"),
+    ("درباره هوش مصنوعی", "دربارهٔ هوشِ مصنوعی"),
+    ("خانه بزرگ", "خانهٔ بزرگ"),
+])
+def test_marks(text, expected):
+    assert mark(text) == expected
+
+
+@pytest.mark.parametrize("text", ANSWERS)
+def test_only_marks_are_added(text):
+    assert strip_marks(mark(text)) == text
+
+
+def test_espeak_follows_the_marks():
+    assert sounds("مرد") == "mard" and sounds("مُرد") == "mord"
+    assert sounds("کتابِ") == "ketAbe"
+
+
+def test_typed_marks_win():
+    assert mark("خانه عَلی").endswith("عَلی")
+    assert "گِلِ" in mark("آن مرد گِل قرمز خرید")
+
+
+def test_dictionary_is_applied_with_ezafe():
+    assert "گِلِ" in mark("آن مرد گل قرمز خرید", {"گل": "گِل"})
+
+
+def test_unusable_prediction_leaves_text_alone():
+    assert mark("خانه بزرگ", answers={"خانه بزرگ": "zzz qqq"}) == "خانه بزرگ"
+
+
+def test_turns():
+    script = "سلام\nامیر: خوبی؟\nادامه حرف\n\nReza: بله\nنکته: مهم"
+    assert turns(script) == [
+        ("reza_ibrahim", "سلام"), ("amir", "خوبی؟"), ("amir", "ادامه حرف"),
+        ("reza_ibrahim", "بله"), ("reza_ibrahim", "نکته: مهم"),
+    ]
+    assert turns("اَمیر: سلام") == [("amir", "سلام")]
+
+
+def test_normalize():
+    assert normalize("كتاب علي") == "کتاب علی"
+    assert normalize("۲۵٪") == "بیست و پنج درصد"
+    assert normalize("سال ۱۴۰۳") == "سال هزار و چهارصد و سه"
+    assert normalize("1,250,000") == "یک میلیون و دویست و پنجاه هزار"
+    assert normalize("3.5") == "سه ممیز پنج"
+    assert normalize("0912") == "صفر نه یک دو"
+    assert normalize("MP3") == "MP3"
+    assert number_to_words(0) == "صفر"

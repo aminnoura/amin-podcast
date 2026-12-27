@@ -1,0 +1,252 @@
+"""HTTP API. Run with: uvicorn podcast.main:app"""
+import logging
+import os
+import queue
+import secrets
+import threading
+import uuid
+from collections import OrderedDict
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from .diacritize import Diacritizer, load_model
+from .script import normalize, strip_marks, turns
+from .store import Store
+from .synth import Cancelled, speak
+from .voices import G2P_MODEL, VOICES
+
+log = logging.getLogger("uvicorn.error")
+MAX_SCRIPT = 20_000
+MAX_WAITING = 20
+
+
+class ScriptIn(BaseModel):
+    script: str = Field(min_length=1, max_length=MAX_SCRIPT)
+
+
+class EpisodeIn(ScriptIn):
+    title: str = Field(default="", max_length=200)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    marked: bool = False  # False: add vowel marks before speaking
+
+
+class WordIn(BaseModel):
+    marked: str = Field(min_length=1, max_length=60, pattern=r"^\S+$")
+
+
+class Worker:
+    """Runs one job at a time: the free server has about one and a half cores."""
+
+    def __init__(self, store: Store, predict=None):
+        self.store = store
+        self._predict = predict
+        self._queue: queue.Queue = queue.Queue(MAX_WAITING)
+        self.marking: OrderedDict[str, dict] = OrderedDict()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def add(self, job) -> None:
+        try:
+            self._queue.put_nowait(job)
+        except queue.Full:
+            raise HTTPException(429, "The server is busy. Try again in a few minutes.")
+
+    def _run(self) -> None:
+        while True:
+            job = self._queue.get()
+            try:
+                job()
+            except Exception:
+                log.exception("Job failed")
+
+    def _mark(self, script: str, progress) -> str:
+        if self._predict is None:
+            self._predict = load_model(G2P_MODEL, int(os.environ.get("THREADS", "2")))
+        return Diacritizer(self._predict).mark_script(script, self.store.dictionary(), progress)
+
+    def start_marking(self, script: str) -> dict:
+        state = {"id": uuid.uuid4().hex, "status": "queued", "progress": 0.0, "script": None, "error": None}
+
+        def job():
+            state["status"] = "running"
+            try:
+                state["script"] = self._mark(script, lambda p: state.update(progress=p))
+                state["status"] = "done"
+            except Exception:
+                state.update(status="failed", error="Could not add vowel marks.")
+                raise
+
+        self.add(job)
+        self.marking[state["id"]] = state
+        while len(self.marking) > 100:
+            self.marking.popitem(last=False)
+        return state
+
+    def start_episode(self, episode: dict) -> None:
+        episode_id, store = episode["id"], self.store
+
+        def job():
+            current = store.update(episode_id, status="running")
+            if not current:
+                return  # deleted while waiting
+            last = 0.0
+
+            def progress(value: float) -> None:
+                nonlocal last
+                if value - last >= 0.01:
+                    last = value
+                    store.update(episode_id, progress=round(value, 2))
+
+            try:
+                script = current["script"]
+                if not current["marked"]:
+                    script = self._mark(script, lambda p: progress(p * 0.4))
+                    store.update(episode_id, script=script, marked=True)
+                start = last
+                seconds = speak(script, store.audio(episode_id), current["speed"],
+                                lambda p: progress(start + p * (1 - start)),
+                                lambda: store.get(episode_id) is None)
+                if not store.update(episode_id, status="done", progress=1.0, duration=seconds):
+                    store.audio(episode_id).unlink(missing_ok=True)
+            except Cancelled:
+                pass
+            except Exception:
+                store.update(episode_id, status="failed", error="Could not create the audio.")
+                raise
+
+        self.add(job)
+
+
+def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, predict=None) -> FastAPI:
+    if not access_code:
+        raise RuntimeError("Set ACCESS_CODE to a long random value.")
+    store = Store(data_dir)
+    state: dict[str, Worker] = {}
+
+    @asynccontextmanager
+    async def lifespan(_):
+        state["worker"] = Worker(store, predict)
+        yield
+
+    def check(x_access_code: str = Header(default="")) -> None:
+        if not secrets.compare_digest(x_access_code.encode(), access_code.encode()):
+            raise HTTPException(401, "Wrong access code.")
+
+    app = FastAPI(title="Podcast", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+    # Access is by header, never cookies, so other origins gain nothing without the code.
+    app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+    public, api = APIRouter(prefix="/api"), APIRouter(prefix="/api", dependencies=[Depends(check)])
+
+    def found(value):
+        if value is None:
+            raise HTTPException(404, "Not found.")
+        return value
+
+    def readable(script: str) -> str:
+        if not turns(script):
+            raise HTTPException(422, "The script has nothing to read.")
+        return script
+
+    @public.get("/health")
+    def health():
+        return {"ok": True}
+
+    # Audio players can't send the header, so the unguessable id is the key here.
+    @public.api_route("/episodes/{episode_id}/audio", methods=["GET", "HEAD"])
+    def audio(episode_id: str, download: bool = False):
+        episode = found(store.get(episode_id))
+        if episode["status"] != "done":
+            raise HTTPException(404, "Not ready.")
+        name = {"filename": f"{episode['title'] or 'podcast'}.mp3"} if download else {}
+        return FileResponse(store.audio(episode_id), media_type="audio/mpeg", **name)
+
+    @api.get("/voices")
+    def voices():
+        return [{"id": v.id, "label": v.label, "scriptName": v.script_name} for v in VOICES]
+
+    @api.post("/diacritize", status_code=202)
+    def diacritize(body: ScriptIn):
+        return state["worker"].start_marking(readable(body.script))
+
+    @api.get("/diacritize/{job_id}")
+    def diacritize_status(job_id: str):
+        return found(state["worker"].marking.get(job_id))
+
+    @api.get("/dictionary")
+    def dictionary():
+        return store.dictionary()
+
+    @api.put("/dictionary")
+    def set_word(body: WordIn):
+        marked = normalize(body.marked)
+        word = strip_marks(marked)
+        if not word or word == marked:
+            raise HTTPException(422, "Write the word with its vowel marks.")
+        return store.set_word(word, marked)
+
+    @api.delete("/dictionary/{word}")
+    def delete_word(word: str):
+        return store.set_word(word, None)
+
+    @api.get("/episodes")
+    def episodes():
+        return [{k: v for k, v in e.items() if k != "script"} for e in store.list()]
+
+    @api.post("/episodes", status_code=202)
+    def create(body: EpisodeIn):
+        episode = store.create(body.title.strip(), readable(body.script), body.speed, body.marked)
+        try:
+            state["worker"].start_episode(episode)
+        except HTTPException:
+            store.delete(episode["id"])
+            raise
+        return episode
+
+    @api.get("/episodes/{episode_id}")
+    def episode(episode_id: str):
+        return found(store.get(episode_id))
+
+    @api.post("/episodes/{episode_id}/retry", status_code=202)
+    def retry(episode_id: str):
+        if found(store.get(episode_id))["status"] != "failed":
+            raise HTTPException(409, "Only failed episodes can be retried.")
+        updated = store.update(episode_id, status="queued", progress=0.0, error=None)
+        try:
+            state["worker"].start_episode(updated)
+        except HTTPException:
+            store.update(episode_id, status="failed", error="The server was busy.")
+            raise
+        return updated
+
+    @api.delete("/episodes/{episode_id}", status_code=204)
+    def delete(episode_id: str):
+        if not store.delete(episode_id):
+            raise HTTPException(404, "Not found.")
+
+    app.include_router(public)
+    app.include_router(api)
+    if web_dir and web_dir.is_dir():
+        index = web_dir / "index.html"
+
+        @app.exception_handler(404)
+        async def fallback(request, error):
+            from fastapi.responses import JSONResponse
+            # App routes such as /episode/123 are handled in the browser.
+            if request.method == "GET" and not request.url.path.startswith(("/api/", "/_expo/", "/assets/")):
+                return FileResponse(index)
+            return JSONResponse({"detail": getattr(error, "detail", "Not found.")}, 404)
+
+        app.mount("/", StaticFiles(directory=web_dir, html=True))
+    return app
+
+
+def __getattr__(name: str):  # `podcast.main:app`, built only when a server asks for it
+    if name == "app":
+        web = os.environ.get("WEB_DIR")
+        return create_app(Path(os.environ.get("DATA_DIR", "data")), os.environ.get("ACCESS_CODE", ""), Path(web) if web else None)
+    raise AttributeError(name)
