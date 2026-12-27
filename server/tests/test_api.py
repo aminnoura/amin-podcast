@@ -1,3 +1,4 @@
+import json
 import time
 
 import pytest
@@ -11,7 +12,7 @@ CODE = {"X-Access-Code": "secret"}
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    def fake_speak(script, out, speed, progress, cancelled):
+    def fake_speak(script, out, *args, **kwargs):
         if "خطا" in script:
             raise RuntimeError
         out.write_bytes(b"0123456789")
@@ -119,3 +120,151 @@ def test_marks_can_be_skipped(client):
     assert wait(client, url)["script"] == "سلام"
     client.put(url, json={"script": "سلام\nسلام دوست"}, headers=CODE)
     assert wait(client, url)["script"] == "سلام\nسلام دوست"
+
+
+def test_versions_can_be_restored(client):
+    made = client.post("/api/episodes", json={"script": "کتابِ من", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    for script in ["دوستِ من", "کتابِ من"]:
+        client.put(url, json={"script": script}, headers=CODE)
+        wait(client, url)
+    assert [v["script"] for v in client.get(url + "/versions", headers=CODE).json()] == ["دوستِ من", "کتابِ من"]
+    for i in range(12):
+        client.put(url, json={"script": f"متنِ {'الف' * (i + 1)}"}, headers=CODE)
+        wait(client, url)
+    assert len(client.get(url + "/versions", headers=CODE).json()) == 10
+    assert client.get(url + "/versions").status_code == 401
+
+
+def test_restoring_unmarked_text_does_not_mark_it(client):
+    client.put("/api/dictionary", json={"marked": "سَلام"}, headers=CODE)
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    for script in ["دوستِ من", "سلام"]:
+        client.put(url, json={"script": script}, headers=CODE)
+        assert wait(client, url)["script"] == script
+
+
+def test_only_new_words_are_marked():
+    old = ["رضا: سلام دوست\nکتابِ من"]
+    assert main.lines_to_mark(old, "امیر: سلام [مکث ۲] دوست\nکتاب من\nرضا: خانه\n[مکث ۲]") == [2]
+
+
+def test_preview(client):
+    made = client.post("/api/preview", json={"script": "امیر: سلام"}, headers=CODE)
+    assert made.status_code == 200
+    assert client.get(f"/api/previews/{made.json()['id']}/audio").content == b"0123456789"
+    assert client.post("/api/preview", json={"script": "سلام"}).status_code == 401
+    assert client.post("/api/preview", json={"script": "[مکث ۲]"}, headers=CODE).status_code == 422
+    assert client.get("/api/previews/" + "0" * 32 + "/audio").status_code == 404
+
+
+def test_import(client):
+    assert client.post("/api/import", content="رضا: سلام".encode(), headers=CODE).json() == {"script": "رضا: سلام"}
+    assert client.post("/api/import", content=b"x").status_code == 401
+    assert client.post("/api/import", content=b"a" * 5_000_001, headers=CODE).status_code == 413
+    assert client.post("/api/import", content=b"a" * 20_001, headers=CODE).status_code == 422
+
+
+def test_episode_from_before_this_version_still_opens(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "speak", lambda *args, **kwargs: 1.0)
+    store = Store(tmp_path)
+    old = {"id": "a" * 32, "title": "t", "script": "سلام", "speed": 1.0, "marked": True, "status": "done",
+           "progress": 1.0, "duration": 1.0, "error": None, "created": 1.0}
+    (tmp_path / "episodes" / f"{old['id']}.json").write_text(json.dumps(old))
+    store.audio(old["id"]).write_bytes(b"x")
+    with TestClient(main.create_app(tmp_path, "secret", predict=lambda s: "salAm")) as c:
+        assert len(c.get("/api/episodes", headers=CODE).json()) == 1
+        assert c.get(f"/api/episodes/{old['id']}/versions", headers=CODE).json() == []
+        assert c.put(f"/api/episodes/{old['id']}", json={"script": "سلام دوست"}, headers=CODE).json()["revision"] == 1
+        wait(c, f"/api/episodes/{old['id']}")  # or the job would outlive the fake speech
+
+
+def tone(seconds=2):
+    import io
+    import wave
+
+    import numpy as np
+    data = io.BytesIO()
+    with wave.open(data, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(44100)
+        wave_form = np.sin(2 * np.pi * 440 * np.arange(int(seconds * 44100)) / 44100)
+        file.writeframes((wave_form * 8000).astype(np.int16).tobytes())
+    return data.getvalue()
+
+
+def test_music(client):
+    track = client.post("/api/music?name=intro.wav", content=tone(), headers=CODE)
+    assert track.status_code == 201 and track.json()["seconds"] == pytest.approx(2, abs=0.1)
+    music_id = track.json()["id"]
+    assert [t["name"] for t in client.get("/api/music", headers=CODE).json()] == ["intro.wav"]
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True, "sound": {"intro": music_id}}, headers=CODE)
+    url = f"/api/episodes/{made.json()['id']}"
+    wait(client, url)
+    assert client.delete(f"/api/music/{music_id}", headers=CODE).status_code == 409
+    client.put(url, json={"script": "سلام", "sound": {}}, headers=CODE)
+    assert wait(client, url)["sound"]["intro"] is None
+    assert client.delete(f"/api/music/{music_id}", headers=CODE).status_code == 204
+    gone = client.put(url, json={"script": "سلام", "sound": {"intro": music_id}}, headers=CODE)
+    assert gone.status_code == 422 and client.get(url, headers=CODE).json()["status"] == "done"
+
+
+def test_bad_music_is_refused(client):
+    assert client.post("/api/music?name=a", content=tone()).status_code == 401
+    assert client.post("/api/music?name=a", content=b"not music", headers=CODE).status_code == 422
+    assert client.post("/api/music?name=a", content=b"a" * 30_000_001, headers=CODE).status_code == 413
+    assert client.get("/api/music", headers=CODE).json() == []
+
+
+@pytest.mark.parametrize("sound", [
+    {"hosts": [{"name": "سارا", "voice": "nobody"}]},
+    {"hosts": [{"name": "سارا:", "voice": "amir"}]},
+    {"hosts": [{"name": "مهمان ۲", "voice": "amir"}]},
+    {"hosts": [{"name": "رضا", "voice": "amir"}, {"name": "reza", "voice": "amir"}]},
+    {"hosts": [{"name": "سارا", "voice": "amir", "speed": 9}]},
+    {"style": "loud"}, {"intro": "../../etc/passwd"},
+])
+def test_bad_sound_is_refused(client, sound):
+    body = {"script": "سلام", "marked": True, "sound": sound}
+    assert client.post("/api/episodes", json=body, headers=CODE).status_code == 422
+
+
+def test_edit_keeps_the_sound_it_does_not_mention(client):
+    sound = {"style": "lively", "hosts": [{"name": "سارا", "voice": "amir", "speed": 0.9}]}
+    made = client.post("/api/episodes", json={"script": "سارا: سلام", "marked": True, "sound": sound}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    client.put(url, json={"script": "سارا: سلام دوست", "speed": 1.1}, headers=CODE)
+    done = wait(client, url)
+    assert done["sound"]["style"] == "lively" and done["sound"]["hosts"][0]["name"] == "سارا" and done["speed"] == 1.1
+    assert done["script"].startswith("سارا: ")
+
+
+def test_rename_and_duplicate(client):
+    made = client.post("/api/episodes", json={"title": "یک", "script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    assert client.patch(url, json={"title": " دو "}, headers=CODE).json()["title"] == "دو"
+    copy = client.post(url + "/duplicate", headers=CODE)
+    assert copy.status_code == 201 and copy.json()["title"] == "دو (copy)"
+    client.delete(url, headers=CODE)
+    copy_url = f"/api/episodes/{copy.json()['id']}"
+    assert client.get(copy_url + "/audio").content == b"0123456789"
+    assert client.patch(url, json={"title": "x"}, headers=CODE).status_code == 404
+    assert client.patch(copy_url, json={"title": "x"}).status_code == 401
+    assert client.post(copy_url + "/duplicate").status_code == 401
+
+
+def test_timeline(client, tmp_path):
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    assert client.get(url + "/timeline", headers=CODE).json() == {"sentences": [], "chapters": []}
+    path = tmp_path / "data" / "episodes" / f"{made['id']}.timeline"
+    path.write_text('[{"line": 0, "text": "سلام", "start": 0, "end": 1}]', encoding="utf-8")
+    assert len(client.get(url + "/timeline", headers=CODE).json()["sentences"]) == 1
+    assert client.get(url + "/timeline").status_code == 401

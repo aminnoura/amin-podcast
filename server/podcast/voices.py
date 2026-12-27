@@ -22,6 +22,8 @@ class Voice:
 VOICES = (
     Voice("reza_ibrahim", "Reza", "رضا", ("رضا", "reza"), "fa_IR-reza_ibrahim-medium.onnx"),
     Voice("amir", "Amir", "امیر", ("امیر", "amir"), "fa_IR-amir-medium.onnx"),
+    Voice("ganji", "Ganji", "گنجی", ("گنجی", "ganji"), "fa_IR-ganji-medium.onnx"),
+    Voice("ganji_adabi", "Ganji Adabi", "گنجی ادبی", ("گنجی ادبی", "ganji adabi"), "fa_IR-ganji_adabi-medium.onnx"),
 )
 DEFAULT_VOICE = VOICES[0]
 # Containers see every core of the machine, not their own share, so libraries must be told.

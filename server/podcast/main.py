@@ -3,31 +3,40 @@ import logging
 import os
 import queue
 import secrets
+import tempfile
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException
+from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .diacritize import Diacritizer, load_model
-from .script import normalize, strip_marks, turns
+from .importer import MAX_BYTES, ImportFailed, read_script
+from .mix import MAX_MUSIC_BYTES, MUSIC_RATE, MusicError, decode_music
+from .script import DEFAULT_CAST, PAUSE, Cast, has_speech, normalize, parse_lines, strip_marks
+from .sound import Sound
 from .store import Store
-from .synth import Cancelled, speak
+from .synth import Cache, Cancelled, speak
 from .voices import G2P_MODEL, VOICES
 
 log = logging.getLogger("uvicorn.error")
 MAX_SCRIPT = 20_000
 MAX_WAITING = 20
+MAX_TRACKS = 20
+PREVIEW_SECONDS = 600
 
 
 class ScriptIn(BaseModel):
     script: str = Field(min_length=1, max_length=MAX_SCRIPT)
+    sound: Sound = Sound()  # the host names in it are needed to read the script
 
 
 class EpisodeIn(ScriptIn):
@@ -37,10 +46,32 @@ class EpisodeIn(ScriptIn):
     auto_marks: bool = True  # False: never add marks, also not to lines written later
 
 
-def lines_to_mark(old: str, new: str) -> list[int]:
+class TitleIn(BaseModel):
+    title: str = Field(max_length=200)
+
+
+class EditIn(BaseModel):
+    """What is left out stays as it is."""
+
+    script: str = Field(min_length=1, max_length=MAX_SCRIPT)
+    speed: float | None = Field(default=None, ge=0.5, le=2.0)
+    sound: Sound | None = None
+
+
+def lines_to_mark(old: list[str], new: str, cast: Cast = DEFAULT_CAST) -> list[int]:
     """New sentences without any marks. Lines where only marks changed are the user's corrections."""
-    known = {strip_marks(line) for line in old.split("\n")}
-    return [i for i, line in enumerate(new.split("\n")) if strip_marks(line) == line and line not in known and turns(line)]
+    def words(text: str) -> str:  # a new host or pause doesn't make the words new
+        return " ".join(strip_marks(PAUSE.sub(" ", text)).split())
+
+    known = {words(line.text) for script in old for line in parse_lines(script, cast)}
+    return [i for i, line in enumerate(parse_lines(new, cast))
+            if strip_marks(line.text) == line.text and words(line.text) not in known and has_speech(line.text, cast)]
+
+
+class PreviewIn(BaseModel):
+    script: str = Field(min_length=1, max_length=2_000)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    sound: Sound = Sound()
 
 
 class WordIn(BaseModel):
@@ -52,6 +83,7 @@ class Worker:
 
     def __init__(self, store: Store, predict=None):
         self.store = store
+        self.cache = Cache(store.root / "cache")
         self._predict = predict
         self._queue: queue.Queue = queue.Queue(MAX_WAITING)
         self.marking: OrderedDict[str, dict] = OrderedDict()
@@ -71,18 +103,18 @@ class Worker:
             except Exception:
                 log.exception("Job failed")
 
-    def _mark(self, script: str, progress) -> str:
+    def _mark(self, script: str, progress, cast: Cast) -> str:
         if self._predict is None:
             self._predict = load_model(G2P_MODEL)
-        return Diacritizer(self._predict).mark_script(script, self.store.dictionary(), progress)
+        return Diacritizer(self._predict).mark_script(script, self.store.dictionary(), progress, cast)
 
-    def start_marking(self, script: str) -> dict:
+    def start_marking(self, script: str, cast: Cast) -> dict:
         state = {"id": uuid.uuid4().hex, "status": "queued", "progress": 0.0, "script": None, "error": None}
 
         def job():
             state["status"] = "running"
             try:
-                state["script"] = self._mark(script, lambda p: state.update(progress=p))
+                state["script"] = self._mark(script, lambda p: state.update(progress=p), cast)
                 state["status"] = "done"
             except Exception:
                 state.update(status="failed", error="Could not add vowel marks.")
@@ -110,21 +142,23 @@ class Worker:
                     store.update(episode_id, progress=round(value, 2))
 
             try:
+                sound = Sound(**current.get("sound", {}))
                 script = current["script"]
                 if not current["marked"]:
-                    script = self._mark(script, lambda p: progress(p * 0.4))
+                    script = self._mark(script, lambda p: progress(p * 0.4), sound.cast())
                     store.update(episode_id, script=script, marked=True)
                 elif current.get("to_mark"):
                     lines = script.split("\n")
                     for done, i in enumerate(current["to_mark"], 1):
-                        lines[i] = self._mark(lines[i], lambda _: None)
+                        lines[i] = self._mark(lines[i], lambda _: None, sound.cast())
                         progress(0.4 * done / len(current["to_mark"]))
                     script = "\n".join(lines)
                     store.update(episode_id, script=script, to_mark=None)
                 start = last
                 seconds = speak(script, store.audio(episode_id), current["speed"],
                                 lambda p: progress(start + p * (1 - start)),
-                                lambda: store.get(episode_id) is None)
+                                lambda: store.get(episode_id) is None, self.cache, store.timeline(episode_id),
+                                sound, store.music)
                 if not store.update(episode_id, status="done", progress=1.0, duration=seconds):
                     store.audio(episode_id).unlink(missing_ok=True)
             except Cancelled:
@@ -140,12 +174,13 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
     if not access_code:
         raise RuntimeError("Set ACCESS_CODE to a long random value.")
     store = Store(data_dir)
-    state: dict[str, Worker] = {}
+    state: dict = {}
 
     @asynccontextmanager
     async def lifespan(_):
         state["worker"] = Worker(store, predict)
-        yield
+        with tempfile.TemporaryDirectory() as state["previews_path"]:
+            yield
 
     def check(x_access_code: str = Header(default="")) -> None:
         if not secrets.compare_digest(x_access_code.encode(), access_code.encode()):
@@ -161,10 +196,23 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
             raise HTTPException(404, "Not found.")
         return value
 
-    def readable(script: str) -> str:
-        if not turns(script):
+    def readable(script: str, sound: Sound) -> str:
+        if not has_speech(script, sound.cast()):
             raise HTTPException(422, "The script has nothing to read.")
         return script
+
+    def with_music(sound: Sound) -> Sound:
+        if sound.music() - {track["id"] for track in store.list_music()}:
+            raise HTTPException(422, "That music is no longer on the server. Choose it again.")
+        return sound
+
+    async def read_body(request: Request, limit: int) -> bytes:
+        data = bytearray()
+        async for chunk in request.stream():
+            data += chunk
+            if len(data) > limit:
+                raise HTTPException(413, f"That file is too large. The limit is {limit // 1_000_000} MB.")
+        return bytes(data)
 
     @public.get("/health")
     def health():
@@ -181,11 +229,11 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
 
     @api.get("/voices")
     def voices():
-        return [{"id": v.id, "label": v.label, "scriptName": v.script_name} for v in VOICES]
+        return [{"id": v.id, "label": v.label, "scriptName": v.script_name, "aliases": v.aliases} for v in VOICES]
 
     @api.post("/diacritize", status_code=202)
     def diacritize(body: ScriptIn):
-        return state["worker"].start_marking(readable(body.script))
+        return state["worker"].start_marking(readable(body.script, body.sound), body.sound.cast())
 
     @api.get("/diacritize/{job_id}")
     def diacritize_status(job_id: str):
@@ -213,8 +261,9 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
 
     @api.post("/episodes", status_code=202)
     def create(body: EpisodeIn):
-        episode = store.create(body.title.strip(), readable(body.script), body.speed,
-                               body.marked or not body.auto_marks, body.auto_marks)
+        episode = store.create(body.title.strip(), readable(body.script, body.sound), body.speed,
+                               body.marked or not body.auto_marks, body.auto_marks,
+                               with_music(body.sound).model_dump())
         try:
             state["worker"].start_episode(episode)
         except HTTPException:
@@ -227,21 +276,101 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
         return found(store.get(episode_id))
 
     @api.put("/episodes/{episode_id}", status_code=202)
-    def edit(episode_id: str, body: ScriptIn):
-        """Change the script and make the audio again."""
+    def edit(episode_id: str, body: EditIn):
+        """Change the script or its sound, and make the audio again."""
         old = found(store.get(episode_id))
         if old["status"] in ("queued", "running"):
             raise HTTPException(409, "This episode is still being created.")
+        sound = with_music(body.sound) if body.sound else Sound(**old.get("sound", {}))
+        cast = sound.cast()
+        earlier = [old["script"], *(v["script"] for v in store.list_versions(episode_id))]
+        adds_marks = old["marked"] and old.get("auto_marks", True)
         updated = store.update(
-            episode_id, script=readable(body.script), status="queued", progress=0.0, error=None,
-            to_mark=lines_to_mark(old["script"], body.script) if old["marked"] and old.get("auto_marks", True) else None,
+            episode_id, script=readable(body.script, sound), status="queued", progress=0.0, error=None,
+            speed=body.speed or old["speed"], sound=sound.model_dump(),
+            to_mark=lines_to_mark(earlier, body.script, cast) if adds_marks else None,
             revision=old.get("revision", 0) + 1)
         try:
             state["worker"].start_episode(updated)
         except HTTPException:
             store.update(episode_id, **old)
             raise
+        if old["script"] != body.script:
+            store.keep_version(old)
         return updated
+
+    @api.patch("/episodes/{episode_id}")
+    def rename(episode_id: str, body: TitleIn):
+        return found(store.update(episode_id, title=body.title.strip()))
+
+    @api.post("/episodes/{episode_id}/duplicate", status_code=201)
+    def duplicate(episode_id: str):
+        episode = found(store.get(episode_id))
+        if episode["status"] in ("queued", "running"):
+            raise HTTPException(409, "This episode is still being created.")
+        return found(store.duplicate(episode_id, f"{episode['title'][:190]} (copy)".strip()))
+
+    @api.get("/episodes/{episode_id}/timeline")
+    def timeline(episode_id: str):
+        found(store.get(episode_id))
+        return store.read_timeline(episode_id)
+
+    @api.get("/episodes/{episode_id}/versions")
+    def versions(episode_id: str):
+        found(store.get(episode_id))
+        return store.list_versions(episode_id)
+
+    @api.post("/preview")
+    def preview(body: PreviewIn):
+        """Speak a line exactly as written. The link works for ten minutes."""
+        folder = Path(state["previews_path"])
+        for old in folder.glob("*.mp3"):
+            if time.time() - old.stat().st_mtime > PREVIEW_SECONDS:
+                old.unlink(missing_ok=True)
+        name = uuid.uuid4().hex
+        sound = Sound(style=body.sound.style, hosts=body.sound.hosts)  # without music
+        speak(readable(body.script, sound), folder / f"{name}.mp3", body.speed, cache=state["worker"].cache, sound=sound)
+        return {"id": name}
+
+    @public.api_route("/previews/{name}/audio", methods=["GET", "HEAD"])
+    def preview_audio(name: str):
+        path = Path(state["previews_path"]) / f"{name}.mp3"
+        if not (name.isalnum() and path.exists() and time.time() - path.stat().st_mtime < PREVIEW_SECONDS):
+            raise HTTPException(404, "This preview has expired.")
+        return FileResponse(path, media_type="audio/mpeg")
+
+    @api.get("/music")
+    def music():
+        return store.list_music()
+
+    @api.post("/music", status_code=201)
+    async def add_music(request: Request, name: str = Query(min_length=1, max_length=200)):
+        if len(store.list_music()) >= MAX_TRACKS:
+            raise HTTPException(409, f"You have {MAX_TRACKS} music files. Remove one first.")
+        data = await read_body(request, MAX_MUSIC_BYTES)
+        try:
+            decoded = await run_in_threadpool(decode_music, data)
+        except MusicError as error:
+            raise HTTPException(422, str(error))
+        return await run_in_threadpool(store.add_music, name, len(decoded) / MUSIC_RATE, data)
+
+    @api.delete("/music/{music_id}", status_code=204)
+    def delete_music(music_id: str):
+        if any(music_id in Sound(**e.get("sound", {})).music() for e in store.list()):
+            raise HTTPException(409, "An episode uses this music. Choose other music there first.")
+        if not store.delete_music(music_id):
+            raise HTTPException(404, "Not found.")
+
+    @api.post("/import")
+    async def import_file(request: Request):
+        data = await read_body(request, MAX_BYTES)
+        try:
+            script = await run_in_threadpool(read_script, data)
+        except ImportFailed as error:
+            raise HTTPException(422, str(error))
+        if len(script) > MAX_SCRIPT:
+            raise HTTPException(422, f"That text is too long. The limit is {MAX_SCRIPT:,} characters.")
+        return {"script": script}
 
     @api.post("/episodes/{episode_id}/retry", status_code=202)
     def retry(episode_id: str):

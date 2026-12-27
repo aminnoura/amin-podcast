@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import {
-  ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
+  ActivityIndicator, KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View,
   type TextInputProps,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -99,6 +99,20 @@ export function Progress({ value }: { value: number }) {
   );
 }
 
+/** A small window over the page. */
+export function Sheet({ children, onClose }: { children: ReactNode; onClose: () => void }) {
+  const theme = useTheme();
+  return (
+    <Modal transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.backdrop}>
+        <View style={[styles.sheet, { backgroundColor: theme.background }]}>
+          <ScrollView contentContainerStyle={styles.sheetContent}>{children}</ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export const Row = ({ children }: { children: ReactNode }) => <View style={styles.row}>{children}</View>;
 
 const styles = StyleSheet.create({
@@ -114,5 +128,8 @@ const styles = StyleSheet.create({
   note: { fontSize: 15, lineHeight: 22 },
   track: { height: 8, borderRadius: 4, overflow: 'hidden' },
   bar: { height: 8, borderRadius: 4 },
+  backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 16 },
+  sheet: { borderRadius: 16, width: '100%', maxWidth: 480, maxHeight: '90%', alignSelf: 'center' },
+  sheetContent: { padding: 20, gap: 16 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
 });
