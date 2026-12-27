@@ -34,6 +34,13 @@ class EpisodeIn(ScriptIn):
     title: str = Field(default="", max_length=200)
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     marked: bool = False  # False: add vowel marks before speaking
+    auto_marks: bool = True  # False: never add marks, also not to lines written later
+
+
+def lines_to_mark(old: str, new: str) -> list[int]:
+    """New sentences without any marks. Lines where only marks changed are the user's corrections."""
+    known = {strip_marks(line) for line in old.split("\n")}
+    return [i for i, line in enumerate(new.split("\n")) if strip_marks(line) == line and line not in known and turns(line)]
 
 
 class WordIn(BaseModel):
@@ -107,6 +114,13 @@ class Worker:
                 if not current["marked"]:
                     script = self._mark(script, lambda p: progress(p * 0.4))
                     store.update(episode_id, script=script, marked=True)
+                elif current.get("to_mark"):
+                    lines = script.split("\n")
+                    for done, i in enumerate(current["to_mark"], 1):
+                        lines[i] = self._mark(lines[i], lambda _: None)
+                        progress(0.4 * done / len(current["to_mark"]))
+                    script = "\n".join(lines)
+                    store.update(episode_id, script=script, to_mark=None)
                 start = last
                 seconds = speak(script, store.audio(episode_id), current["speed"],
                                 lambda p: progress(start + p * (1 - start)),
@@ -199,7 +213,8 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
 
     @api.post("/episodes", status_code=202)
     def create(body: EpisodeIn):
-        episode = store.create(body.title.strip(), readable(body.script), body.speed, body.marked)
+        episode = store.create(body.title.strip(), readable(body.script), body.speed,
+                               body.marked or not body.auto_marks, body.auto_marks)
         try:
             state["worker"].start_episode(episode)
         except HTTPException:
@@ -210,6 +225,23 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
     @api.get("/episodes/{episode_id}")
     def episode(episode_id: str):
         return found(store.get(episode_id))
+
+    @api.put("/episodes/{episode_id}", status_code=202)
+    def edit(episode_id: str, body: ScriptIn):
+        """Change the script and make the audio again."""
+        old = found(store.get(episode_id))
+        if old["status"] in ("queued", "running"):
+            raise HTTPException(409, "This episode is still being created.")
+        updated = store.update(
+            episode_id, script=readable(body.script), status="queued", progress=0.0, error=None,
+            to_mark=lines_to_mark(old["script"], body.script) if old["marked"] and old.get("auto_marks", True) else None,
+            revision=old.get("revision", 0) + 1)
+        try:
+            state["worker"].start_episode(updated)
+        except HTTPException:
+            store.update(episode_id, **old)
+            raise
+        return updated
 
     @api.post("/episodes/{episode_id}/retry", status_code=202)
     def retry(episode_id: str):

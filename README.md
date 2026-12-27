@@ -5,8 +5,11 @@ Write a Persian script, get a two-host podcast as an MP3.
 The server adds the vowel marks and ezafe (اعراب) that Persian text leaves out, you review
 them, and two [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the result.
 
-**Status:** the server and the web app work. The iOS and Android apps use the same code but are
-not tested yet, and the Docker image is still to come.
+After listening, tap a word to fix how it is read and update the audio. Vowel marks can also be
+skipped, to read the text exactly as written.
+
+**Status:** the server, web app and Docker image work. The iOS and Android apps use the same code
+but are not fully tested yet.
 
 ## Script format
 

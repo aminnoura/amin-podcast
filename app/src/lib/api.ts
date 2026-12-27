@@ -9,6 +9,8 @@ export type Episode = {
   duration: number | null;
   error: string | null;
   created: number;
+  /** Goes up each time the audio is remade. */
+  revision?: number;
 };
 export type FullEpisode = Episode & { script: string };
 export type MarkingJob = { id: string; status: Status; progress: number; script: string | null; error: string | null };
@@ -67,11 +69,13 @@ export function createApi({ url, code }: Connection) {
     deleteWord: (word: string) => call<Dictionary>(`/dictionary/${encodeURIComponent(word)}`, 'DELETE'),
     episodes: () => call<Episode[]>('/episodes'),
     episode: (id: string) => call<FullEpisode>(`/episodes/${id}`),
-    createEpisode: (episode: { title: string; script: string; speed: number }) =>
-      call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true }),
+    createEpisode: (episode: { title: string; script: string; speed: number }, autoMarks = true) =>
+      call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true, auto_marks: autoMarks }),
+    updateScript: (id: string, script: string) => call<FullEpisode>(`/episodes/${id}`, 'PUT', { script }),
     retry: (id: string) => call<FullEpisode>(`/episodes/${id}/retry`, 'POST'),
     deleteEpisode: (id: string) => call<void>(`/episodes/${id}`, 'DELETE'),
-    audioUrl: (id: string, download = false) => `${base}/episodes/${id}/audio${download ? '?download=true' : ''}`,
+    // The revision keeps players from replaying a cached older version.
+    audioUrl: (episode: Episode) => `${base}/episodes/${episode.id}/audio?v=${episode.revision ?? 0}`,
   };
 }
 

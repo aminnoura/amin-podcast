@@ -3,6 +3,7 @@ import { useCallback, useState } from 'react';
 import { Platform, StyleSheet, Text } from 'react-native';
 
 import { Player } from '@/components/player';
+import { ScriptEditor } from '@/components/script-editor';
 import { Button, Card, Note, Progress, Row, Screen } from '@/components/ui';
 import type { FullEpisode } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
@@ -20,6 +21,8 @@ export default function EpisodeScreen() {
   const theme = useTheme();
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [edited, setEdited] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
   const load = useCallback(() => api.episode(id), [api, id]);
   const { data: episode, error: loadError, reload } = usePoll(load, unfinished);
 
@@ -50,8 +53,19 @@ export default function EpisodeScreen() {
   };
   const share = async () => {
     setSharing(true);
-    await attempt(() => shareAudio(api.audioUrl(id), episode.title));
+    await attempt(() => shareAudio(api.audioUrl(episode), episode.title));
     setSharing(false);
+  };
+  const changed = edited !== null && edited !== episode.script;
+  const update = async () => {
+    if (edited === null) return;
+    setUpdating(true);
+    await attempt(async () => {
+      await api.updateScript(id, edited);
+      await reload();
+      setEdited(null);
+    });
+    setUpdating(false);
   };
   const remove = () =>
     confirmDelete('Delete this episode?', () =>
@@ -68,7 +82,7 @@ export default function EpisodeScreen() {
       </Text>
       <Card>
         {episode.status === 'done' ? (
-          <Player url={api.audioUrl(id)} duration={episode.duration ?? 0} />
+          <Player key={episode.revision ?? 0} url={api.audioUrl(episode)} duration={episode.duration ?? 0} />
         ) : episode.status === 'failed' ? (
           <>
             <Note error>{episode.error}</Note>
@@ -107,9 +121,27 @@ export default function EpisodeScreen() {
         <Button kind="danger" title="Delete" onPress={remove} />
       </Row>
       {error && <Note error>{error}</Note>}
-      <Text selectable style={[styles.script, { color: theme.text }]}>
-        {episode.script}
-      </Text>
+      {episode.status === 'queued' || episode.status === 'running' ? (
+        <Text selectable style={[styles.script, { color: theme.text }]}>
+          {episode.script}
+        </Text>
+      ) : (
+        <>
+          {changed && (
+            <Row>
+              <Button kind="primary" title="Update audio" busy={updating} disabled={!edited?.trim()} onPress={update} />
+              <Button title="Undo changes" disabled={updating} onPress={() => setEdited(null)} />
+            </Row>
+          )}
+          <ScriptEditor
+            api={api}
+            script={edited ?? episode.script}
+            original={episode.script}
+            hint="Heard a mistake? Tap the word to fix how it is read, then update the audio."
+            onChange={setEdited}
+          />
+        </>
+      )}
     </Screen>
   );
 }

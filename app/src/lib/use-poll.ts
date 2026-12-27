@@ -33,5 +33,13 @@ export function usePoll<T>(load: () => Promise<T>, keepGoing: (data: T) => boole
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [load, keepGoing, run]),
   );
-  return { data, error, reload: useCallback(() => setRun((n) => n + 1), []) };
+  const reload = useCallback(async () => {
+    try {
+      setData(await load());
+    } catch {
+      // The restarted loop below reports the problem.
+    }
+    setRun((n) => n + 1);
+  }, [load]);
+  return { data, error, reload };
 }

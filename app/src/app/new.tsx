@@ -10,9 +10,9 @@ const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25];
 const MAX = 20_000;
 
 export default function NewEpisode() {
-  const { api, draft, setDraft } = useAppState();
+  const { api, draft, setDraft, clearDraft } = useAppState();
   const [voices, setVoices] = useState<Voice[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'marks' | 'audio' | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -24,18 +24,29 @@ export default function NewEpisode() {
     setDraft({ script: `${start}${start ? '\n' : ''}${voice.scriptName}: ` });
   };
 
-  const addMarks = async () => {
-    setBusy(true);
+  const run = async (kind: 'marks' | 'audio', action: () => Promise<void>) => {
+    setBusy(kind);
     setError(null);
     try {
-      const job = await api.startMarking(draft.script);
-      router.push({ pathname: '/review', params: { job: job.id } });
+      await action();
     } catch (e) {
       setError(messageOf(e));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
+  const addMarks = () =>
+    run('marks', async () => {
+      const job = await api.startMarking(draft.script);
+      router.push({ pathname: '/review', params: { job: job.id } });
+    });
+  const generateAsWritten = () =>
+    run('audio', async () => {
+      const episode = await api.createEpisode(draft, false);
+      clearDraft();
+      router.replace({ pathname: '/episode/[id]', params: { id: episode.id } });
+    });
+  const empty = !draft.script.trim();
 
   return (
     <Screen>
@@ -70,8 +81,10 @@ export default function NewEpisode() {
         ))}
       </Row>
       {error && <Note error>{error}</Note>}
-      <Button kind="primary" title="Add vowel marks" busy={busy} disabled={!draft.script.trim()} onPress={addMarks} />
+      <Button kind="primary" title="Add vowel marks" busy={busy === 'marks'} disabled={empty || busy !== null} onPress={addMarks} />
       <Note>You can check and correct the marks before the audio is made.</Note>
+      <Button title="Skip and generate audio" busy={busy === 'audio'} disabled={empty || busy !== null} onPress={generateAsWritten} />
+      <Note>Reads your text exactly as written, without adding vowel marks.</Note>
     </Screen>
   );
 }

@@ -31,9 +31,10 @@ class Store:
     def audio(self, episode_id: str) -> Path:
         return self.episodes / f"{episode_id}.mp3"
 
-    def create(self, title: str, script: str, speed: float, marked: bool) -> dict:
+    def create(self, title: str, script: str, speed: float, marked: bool, auto_marks: bool = True) -> dict:
         episode = {"id": uuid.uuid4().hex, "title": title, "script": script, "speed": speed, "marked": marked,
-                   "status": "queued", "progress": 0.0, "duration": None, "error": None, "created": time.time()}
+                   "status": "queued", "progress": 0.0, "duration": None, "error": None, "created": time.time(),
+                   "revision": 0, "to_mark": None, "auto_marks": auto_marks}
         with self._lock:
             self._write(self._path(episode["id"]), episode)
         return episode

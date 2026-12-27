@@ -87,3 +87,35 @@ def test_web_routes(client):
 def test_interrupted_episode_is_failed(tmp_path):
     made = Store(tmp_path).create("t", "سلام", 1, True)
     assert Store(tmp_path).get(made["id"])["status"] == "failed"
+
+
+def test_edit_remakes_audio_and_marks_only_new_lines(client):
+    client.put("/api/dictionary", json={"marked": "سَلام"}, headers=CODE)
+    made = client.post("/api/episodes", json={"script": "کتابِ من\nدوستِ من", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    # Removing a mark is a correction and must stay; the new line gets marks.
+    edited = client.put(url, json={"script": "کتاب من\nدوستِ من\nسلام"}, headers=CODE)
+    assert edited.status_code == 202 and edited.json()["revision"] == 1
+    done = wait(client, url)
+    assert done["status"] == "done" and done["script"] == "کتاب من\nدوستِ من\nسَلام"
+    assert client.get(url + "/audio?v=1").status_code == 200
+
+
+def test_edit_needs_a_finished_episode_and_text(client):
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    assert client.put(url, json={"script": "  \n"}, headers=CODE).status_code == 422
+    assert client.put(url, json={"script": "سلام"}).status_code == 401
+    assert client.put("/api/episodes/" + "0" * 32, json={"script": "سلام"}, headers=CODE).status_code == 404
+    assert client.get(url, headers=CODE).json()["status"] == "done"
+
+
+def test_marks_can_be_skipped(client):
+    client.put("/api/dictionary", json={"marked": "سَلام"}, headers=CODE)
+    made = client.post("/api/episodes", json={"script": "سلام", "auto_marks": False}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    assert wait(client, url)["script"] == "سلام"
+    client.put(url, json={"script": "سلام\nسلام دوست"}, headers=CODE)
+    assert wait(client, url)["script"] == "سلام\nسلام دوست"
