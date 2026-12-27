@@ -1,0 +1,14 @@
+**
+!app
+!server
+app/node_modules
+app/dist
+app/.expo
+app/ios
+app/android
+**/.env
+**/.env.*
+server/models
+server/.venv
+server/data
+**/__pycache__
