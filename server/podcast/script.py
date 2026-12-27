@@ -96,8 +96,20 @@ def normalize(text: str) -> str:
     return re.sub(r"[ \t]+", " ", "".join(parts)).strip()
 
 
-_ALIASES = {alias: voice for voice in VOICES for alias in voice.aliases}
-_LABEL = re.compile(r"^\s*([^\s:：]+)\s*[:：]\s*")
+@dataclass(frozen=True)
+class Host:
+    voice_id: str
+    speed: float = 1.0
+
+
+Cast = dict[str, Host]  # by host_key
+DEFAULT_CAST: Cast = {alias: Host(voice.id) for voice in VOICES for alias in voice.aliases}
+_LABEL = re.compile(r"^\s*([^:：\[\]]{1,60}?)\s*[:：]\s*")
+
+
+def host_key(name: str) -> str:
+    """How a host name is compared: without marks, extra spaces, case or Arabic letter forms."""
+    return " ".join(strip_marks(name.translate(_CHARS)).lower().split())
 
 
 @dataclass(frozen=True)
@@ -105,20 +117,21 @@ class Line:
     voice_id: str
     label: str  # the "name: " prefix exactly as written, or ""
     text: str
+    speed: float = 1.0
 
 
-def parse_lines(script: str) -> list[Line]:
+def parse_lines(script: str, cast: Cast = DEFAULT_CAST) -> list[Line]:
     """One entry per script line. Lines without a known host name keep the current host."""
-    voice = DEFAULT_VOICE
+    host = cast[DEFAULT_VOICE.aliases[0]]
     lines = []
     for raw in script.split("\n"):
         label = ""
         match = _LABEL.match(raw)
         if match:
-            named = _ALIASES.get(strip_marks(match.group(1)).lower())
+            named = cast.get(host_key(match.group(1)))
             if named:
-                voice, label, raw = named, match.group(0), raw[match.end():]
-        lines.append(Line(voice.id, label, raw))
+                host, label, raw = named, match.group(0), raw[match.end():]
+        lines.append(Line(host.voice_id, label, raw, host.speed))
     return lines
 
 
@@ -127,29 +140,29 @@ class Speech:
     line: int
     voice_id: str
     text: str  # one sentence, exactly as in the script
+    speed: float = 1.0
 
 
 @dataclass(frozen=True)
 class Pause:
     seconds: float
 
-
 _SENTENCE = re.compile(r".+?(?:[.!?؟…]+[»\")]*(?=\s)|$)")
 
 
-def items(script: str) -> list[Speech | Pause]:
+def items(script: str, cast: Cast = DEFAULT_CAST) -> list[Speech | Pause]:
     """What to play, in order: sentences and placed pauses."""
     out: list[Speech | Pause] = []
-    for number, line in enumerate(parse_lines(script)):
+    for number, line in enumerate(parse_lines(script, cast)):
         for part in PAUSE.split(line.text):
             if PAUSE.fullmatch(part):
                 out.append(Pause(pause_seconds(part)))
                 continue
             for sentence in _SENTENCE.findall(part):
                 if re.search(r"\w", sentence):
-                    out.append(Speech(number, line.voice_id, sentence.strip()))
+                    out.append(Speech(number, line.voice_id, sentence.strip(), line.speed))
     return out
 
 
-def has_speech(script: str) -> bool:
-    return any(isinstance(item, Speech) for item in items(script))
+def has_speech(script: str, cast: Cast = DEFAULT_CAST) -> bool:
+    return any(isinstance(item, Speech) for item in items(script, cast))

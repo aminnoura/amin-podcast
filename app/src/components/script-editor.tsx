@@ -4,13 +4,14 @@ import { StyleSheet, Text, View } from 'react-native';
 import { FindReplace } from '@/components/find-replace';
 import { Button, Card, Field, Note, Row, Sheet } from '@/components/ui';
 import { WordEditor } from '@/components/word-editor';
-import type { Api } from '@/lib/api';
+import type { Api, Sound } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
 import { messageOf } from '@/lib/format';
 import { splitWords, withoutEzafe } from '@/lib/marks';
 import {
   PAUSES, addPauseAfter, insertAt, joinLines, joinParts, parseLines, pauseTag, setHost, splitParts, type Part,
 } from '@/lib/script';
+import { hostsOf } from '@/lib/sound';
 import { useTheme } from '@/lib/theme';
 import { usePreview } from '@/lib/use-preview';
 
@@ -21,23 +22,25 @@ type Props = {
   original: string;
   hint: string;
   speed: number;
+  sound: Sound;
   onChange: (script: string) => void;
 };
 type Target = { line: number; part: number };
 type Open = ({ kind: 'word' | 'pause' } & Target) | { kind: 'host'; line: number };
 
-export function ScriptEditor({ api, script, original, hint, speed, onChange }: Props) {
+export function ScriptEditor({ api, script, original, hint, speed, sound, onChange }: Props) {
   const theme = useTheme();
   const { voices } = useAppState();
+  const hosts = useMemo(() => hostsOf(voices, sound), [voices, sound]);
   const [asText, setAsText] = useState(false);
   const [finding, setFinding] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
   const [error, setError] = useState<string | null>(null);
   const cursor = useRef<number | null>(null);
-  const preview = usePreview(api, speed);
+  const preview = usePreview(api, speed, sound);
   const lines = useMemo(
-    () => parseLines(script, voices).map((line) => ({ ...line, parts: splitParts(line.text) })),
-    [script, voices],
+    () => parseLines(script, hosts).map((line) => ({ ...line, parts: splitParts(line.text) })),
+    [script, hosts],
   );
   const known = useMemo(() => new Set(splitWords(original)), [original]);
 
@@ -78,7 +81,7 @@ export function ScriptEditor({ api, script, original, hint, speed, onChange }: P
         />
         <Button title="Find and replace" selected={finding} onPress={() => setFinding(!finding)} />
       </Row>
-      {finding && <FindReplace script={script} voices={voices} onChange={change} />}
+      {finding && <FindReplace script={script} hosts={hosts} onChange={change} />}
       {asText ? (
         <>
           <Field
@@ -184,7 +187,7 @@ export function ScriptEditor({ api, script, original, hint, speed, onChange }: P
         <Sheet onClose={close}>
           <Note>Who reads this line?</Note>
           <Row>
-            {voices.map((voice) => (
+            {hosts.map((voice) => (
               <Button
                 key={voice.id}
                 title={voice.label}

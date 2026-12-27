@@ -1,15 +1,16 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
 
+import { SoundSettings } from '@/components/sound-settings';
 import { Button, Field, Note, Row, Screen } from '@/components/ui';
 import type { Voice } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
 import { confirm } from '@/lib/confirm';
 import { messageOf } from '@/lib/format';
-import { pickScript } from '@/lib/pick-script';
+import { pickFile } from '@/lib/pick-file';
 import { insertAt, pauseTag } from '@/lib/script';
+import { hostsOf } from '@/lib/sound';
 
-const SPEEDS = [0.8, 0.9, 1, 1.1, 1.25];
 const MAX = 20_000;
 
 export default function NewEpisode() {
@@ -36,7 +37,7 @@ export default function NewEpisode() {
   };
   const addMarks = () =>
     run('marks', async () => {
-      const job = await api.startMarking(draft.script);
+      const job = await api.startMarking(draft.script, draft.sound);
       router.push({ pathname: '/review', params: { job: job.id } });
     });
   const generateAsWritten = () =>
@@ -51,10 +52,10 @@ export default function NewEpisode() {
   };
   const importFile = () =>
     run('file', async () => {
-      const file = await pickScript();
+      const file = await pickFile('script');
       if (!file) return;
       const { script } = await api.importScript(file.data);
-      const use = () => setDraft({ script, title: draft.title || file.name.slice(0, 200) });
+      const use = () => setDraft({ script, title: draft.title || file.name });
       if (draft.script.trim()) confirm('Replace the script you have now?', 'Replace', use);
       else use();
     });
@@ -82,23 +83,12 @@ export default function NewEpisode() {
         }}
       />
       <Row>
-        {voices.map((voice) => (
+        {hostsOf(voices, draft.sound).map((voice) => (
           <Button key={voice.id} title={`Add ${voice.label} line`} onPress={() => addLine(voice)} />
         ))}
         <Button title="Add pause" onPress={addPause} />
       </Row>
-      <Note>Speed</Note>
-      <Row>
-        {SPEEDS.map((speed) => (
-          <Button
-            key={speed}
-            title={`${speed}×`}
-            label={`Speed ${speed}`}
-            selected={draft.speed === speed}
-            onPress={() => setDraft({ speed })}
-          />
-        ))}
-      </Row>
+      <SoundSettings api={api} sound={draft.sound} speed={draft.speed} onChange={setDraft} />
       {error && <Note error>{error}</Note>}
       <Button kind="primary" title="Add vowel marks" busy={busy === 'marks'} disabled={empty || busy !== null} onPress={addMarks} />
       <Note>You can check and correct the marks before the audio is made.</Note>

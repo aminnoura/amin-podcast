@@ -1,14 +1,14 @@
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import type { Api } from './api';
+import type { Api, Sound } from './api';
 import { messageOf } from './format';
 import { release, takeOver } from './now-playing';
 
 const LINK_LIFE = 9 * 60_000; // the server keeps a preview for ten minutes
 
 /** Speaks one line at a time. `active` is the key of the line being loaded or played. */
-export function usePreview(api: Api, speed: number) {
+export function usePreview(api: Api, speed: number, sound: Sound) {
   const player = useAudioPlayer(null, { updateInterval: 200 });
   const status = useAudioPlayerStatus(player);
   const links = useRef(new Map<string, { url: string; made: number }>());
@@ -37,10 +37,10 @@ export function usePreview(api: Api, speed: number) {
     setError(null);
     setActive({ key, loading: true });
     try {
-      const id = `${speed} ${script}`;
+      const id = JSON.stringify([speed, sound.style, sound.hosts, script]);
       let link = links.current.get(id);
       if (!link || Date.now() - link.made > LINK_LIFE) {
-        link = { url: await api.preview(script, speed), made: Date.now() };
+        link = { url: await api.preview(script, speed, sound), made: Date.now() };
         links.current.set(id, link);
       }
       if (request !== latest.current) return;

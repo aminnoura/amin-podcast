@@ -17,6 +17,8 @@ class Store:
         self.root = root
         self.episodes = root / "episodes"
         self.versions = root / "versions"
+        self.tracks = root / "music"
+        self.tracks.mkdir(parents=True, exist_ok=True)
         self.versions.mkdir(parents=True, exist_ok=True)
         self.episodes.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
@@ -36,10 +38,11 @@ class Store:
     def audio(self, episode_id: str) -> Path:
         return self.episodes / f"{episode_id}.mp3"
 
-    def create(self, title: str, script: str, speed: float, marked: bool, auto_marks: bool = True) -> dict:
+    def create(self, title: str, script: str, speed: float, marked: bool, auto_marks: bool = True,
+               sound: dict | None = None) -> dict:
         episode = {"id": uuid.uuid4().hex, "title": title, "script": script, "speed": speed, "marked": marked,
                    "status": "queued", "progress": 0.0, "duration": None, "error": None, "created": time.time(),
-                   "revision": 0, "to_mark": None, "auto_marks": auto_marks}
+                   "revision": 0, "to_mark": None, "auto_marks": auto_marks, "sound": sound or {}}
         with self._lock:
             self._write(self._path(episode["id"]), episode)
         return episode
@@ -86,6 +89,30 @@ class Store:
             kept = [v for v in self.list_versions(episode["id"]) if v["script"] != episode["script"]]
             entry = {"script": episode["script"], "saved": time.time()}
             self._write(self.versions / f"{episode['id']}.json", [entry, *kept][:MAX_VERSIONS])
+
+    def add_music(self, name: str, seconds: float, data: bytes) -> dict:
+        track = {"id": uuid.uuid4().hex, "name": name, "seconds": round(seconds, 1), "added": time.time()}
+        with self._lock:
+            self.music(track["id"]).write_bytes(data)
+            self._write(self.tracks / f"{track['id']}.json", track)
+        return track
+
+    def music(self, music_id: str) -> Path:
+        return self.tracks / f"{music_id}.audio"
+
+    def list_music(self) -> list[dict]:
+        with self._lock:
+            found = [json.loads(p.read_text(encoding="utf-8")) for p in self.tracks.glob("*.json")]
+        return sorted(found, key=lambda t: t["added"])
+
+    def delete_music(self, music_id: str) -> bool:
+        path = self.tracks / f"{music_id}.json"
+        with self._lock:
+            if not _ID.fullmatch(music_id) or not path.exists():
+                return False
+            path.unlink()
+            self.music(music_id).unlink(missing_ok=True)
+            return True
 
     def dictionary(self) -> dict[str, str]:
         path = self.root / "dictionary.json"

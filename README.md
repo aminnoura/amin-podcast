@@ -1,9 +1,9 @@
 # Amin Podcast
 
-Write a Persian script, get a two-host podcast as an MP3.
+Write a Persian script, get a podcast with several hosts as an MP3.
 
 The server adds the vowel marks and ezafe (اعراب) that Persian text leaves out, you review
-them, and two [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the result.
+them, and [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the result.
 
 - Listen to a single line before making the whole episode.
 - Tap a word to fix how it is read, or a host to give the line to someone else.
@@ -11,6 +11,8 @@ them, and two [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the r
 - Find and replace, with or without vowel marks.
 - Restore any of the last ten versions of a script.
 - Import a `.txt` or `.docx` file.
+- Use your own host names, each with one of four voices and its own speed.
+- Add your own intro, outro and background music, and choose a calm or lively style.
 - Skip the vowel marks, to read the text exactly as written.
 
 **Status:** the server, web app and Docker image work. The iOS and Android apps use the same code
@@ -28,7 +30,7 @@ A line that starts with a host's name switches voice. Other lines stay with the 
 
 ## Run the server
 
-Needs Python 3.12 and about 520 MB for the models.
+Needs Python 3.12 and about 650 MB for the models.
 
 ```sh
 cd server
@@ -89,4 +91,6 @@ Downloaded separately, not stored in this repository.
 |---|---|
 | [fa_IR-reza_ibrahim-medium](https://huggingface.co/rhasspy/piper-voices/tree/main/fa/fa_IR/reza_ibrahim/medium) | Reza |
 | [fa_IR-amir-medium](https://huggingface.co/rhasspy/piper-voices/tree/main/fa/fa_IR/amir/medium) | Amir |
+| [fa_IR-ganji-medium](https://huggingface.co/rhasspy/piper-voices/tree/main/fa/fa_IR/ganji/medium) | Ganji |
+| [fa_IR-ganji_adabi-medium](https://huggingface.co/rhasspy/piper-voices/tree/main/fa/fa_IR/ganji_adabi/medium) | Ganji Adabi |
 | [persian-g2p-0.6b](https://huggingface.co/mehdi-hf/persian-g2p-0.6b) ([GGUF](https://huggingface.co/mradermacher/persian-g2p-0.6b-GGUF)) | Pronunciation |

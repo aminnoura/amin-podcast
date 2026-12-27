@@ -12,7 +12,7 @@ CODE = {"X-Access-Code": "secret"}
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    def fake_speak(script, out, speed=1, progress=None, cancelled=None, cache=None, timeline=None):
+    def fake_speak(script, out, *args, **kwargs):
         if "خطا" in script:
             raise RuntimeError
         out.write_bytes(b"0123456789")
@@ -180,3 +180,65 @@ def test_episode_from_before_this_version_still_opens(tmp_path, monkeypatch):
         assert c.get(f"/api/episodes/{old['id']}/versions", headers=CODE).json() == []
         assert c.put(f"/api/episodes/{old['id']}", json={"script": "سلام دوست"}, headers=CODE).json()["revision"] == 1
         wait(c, f"/api/episodes/{old['id']}")  # or the job would outlive the fake speech
+
+
+def tone(seconds=2):
+    import io
+    import wave
+
+    import numpy as np
+    data = io.BytesIO()
+    with wave.open(data, "wb") as file:
+        file.setnchannels(1)
+        file.setsampwidth(2)
+        file.setframerate(44100)
+        wave_form = np.sin(2 * np.pi * 440 * np.arange(int(seconds * 44100)) / 44100)
+        file.writeframes((wave_form * 8000).astype(np.int16).tobytes())
+    return data.getvalue()
+
+
+def test_music(client):
+    track = client.post("/api/music?name=intro.wav", content=tone(), headers=CODE)
+    assert track.status_code == 201 and track.json()["seconds"] == pytest.approx(2, abs=0.1)
+    music_id = track.json()["id"]
+    assert [t["name"] for t in client.get("/api/music", headers=CODE).json()] == ["intro.wav"]
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True, "sound": {"intro": music_id}}, headers=CODE)
+    url = f"/api/episodes/{made.json()['id']}"
+    wait(client, url)
+    assert client.delete(f"/api/music/{music_id}", headers=CODE).status_code == 409
+    client.put(url, json={"script": "سلام", "sound": {}}, headers=CODE)
+    assert wait(client, url)["sound"]["intro"] is None
+    assert client.delete(f"/api/music/{music_id}", headers=CODE).status_code == 204
+    gone = client.put(url, json={"script": "سلام", "sound": {"intro": music_id}}, headers=CODE)
+    assert gone.status_code == 422 and client.get(url, headers=CODE).json()["status"] == "done"
+
+
+def test_bad_music_is_refused(client):
+    assert client.post("/api/music?name=a", content=tone()).status_code == 401
+    assert client.post("/api/music?name=a", content=b"not music", headers=CODE).status_code == 422
+    assert client.post("/api/music?name=a", content=b"a" * 30_000_001, headers=CODE).status_code == 413
+    assert client.get("/api/music", headers=CODE).json() == []
+
+
+@pytest.mark.parametrize("sound", [
+    {"hosts": [{"name": "سارا", "voice": "nobody"}]},
+    {"hosts": [{"name": "سارا:", "voice": "amir"}]},
+    {"hosts": [{"name": "مهمان ۲", "voice": "amir"}]},
+    {"hosts": [{"name": "رضا", "voice": "amir"}, {"name": "reza", "voice": "amir"}]},
+    {"hosts": [{"name": "سارا", "voice": "amir", "speed": 9}]},
+    {"style": "loud"}, {"intro": "../../etc/passwd"},
+])
+def test_bad_sound_is_refused(client, sound):
+    body = {"script": "سلام", "marked": True, "sound": sound}
+    assert client.post("/api/episodes", json=body, headers=CODE).status_code == 422
+
+
+def test_edit_keeps_the_sound_it_does_not_mention(client):
+    sound = {"style": "lively", "hosts": [{"name": "سارا", "voice": "amir", "speed": 0.9}]}
+    made = client.post("/api/episodes", json={"script": "سارا: سلام", "marked": True, "sound": sound}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    client.put(url, json={"script": "سارا: سلام دوست", "speed": 1.1}, headers=CODE)
+    done = wait(client, url)
+    assert done["sound"]["style"] == "lively" and done["sound"]["hosts"][0]["name"] == "سارا" and done["speed"] == 1.1
+    assert done["script"].startswith("سارا: ")

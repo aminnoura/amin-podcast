@@ -45,7 +45,7 @@ export default function Review() {
     setBusy(true);
     setError(null);
     try {
-      const episode = await api.createEpisode({ title: draft.title, script, speed: draft.speed });
+      const episode = await api.createEpisode({ ...draft, script });
       clearDraft();
       router.dismissTo('/');
       router.push({ pathname: '/episode/[id]', params: { id: episode.id } });
@@ -61,6 +61,7 @@ export default function Review() {
         api={api}
         script={script}
         original={draft.script}
+        sound={draft.sound}
         speed={draft.speed}
         hint="Highlighted words got new marks. Tap any word to change how it is read."
         onChange={setEdited}

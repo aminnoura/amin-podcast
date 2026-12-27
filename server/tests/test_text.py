@@ -3,6 +3,7 @@ import pytest
 from podcast.diacritize import Diacritizer
 from podcast.espeak import sounds
 from podcast.phrasing import add_commas
+from podcast.sound import Sound
 from podcast.script import Pause, Speech, items, join_and, normalize, number_to_words, strip_marks
 
 # Sentence -> what the pronunciation model answered, so tests don't need the 400 MB model.
@@ -111,3 +112,15 @@ def test_pauses():
 
 def test_pauses_survive_marking():
     assert mark("خانه بزرگ [مکث ۲] خانه بزرگ") == "خانهٔ بزرگ [مکث ۲] خانهٔ بزرگ"
+
+
+def test_own_host_names():
+    cast = Sound(hosts=[{"name": "دکتر سارا", "voice": "ganji", "speed": 0.9}, {"name": "رضا", "voice": "reza_ibrahim", "speed": 1.2}]).cast()
+    got = items("دکتر  سارا: سلام\nReza: بله\nامیر: نه", cast)
+    assert [(i.voice_id, i.speed) for i in got] == [("ganji", 0.9), ("reza_ibrahim", 1.2), ("amir", 1.0)]
+    marked = Diacritizer(lambda s: "salAm").mark_script("دکتر سارا: سلام", cast=cast)
+    assert marked.startswith("دکتر سارا: ") and items(marked, cast)[0].voice_id == "ganji"
+
+
+def test_two_word_built_in_host():
+    assert turns("گنجی ادبی: سلام\nگنجی: سلام") == [("ganji_adabi", "سلام"), ("ganji", "سلام")]

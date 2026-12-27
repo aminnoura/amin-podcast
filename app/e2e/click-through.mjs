@@ -40,6 +40,26 @@ async function listen(line) {
   return request.postDataJSON().script;
 }
 
+/** A short WAV file, to stand in for music. */
+function tone(seconds) {
+  const rate = 22050;
+  const data = Buffer.alloc(44 + seconds * rate * 2);
+  data.write('RIFF', 0);
+  data.writeUInt32LE(data.length - 8, 4);
+  data.write('WAVEfmt ', 8);
+  data.writeUInt32LE(16, 16);
+  data.writeUInt16LE(1, 20); // PCM
+  data.writeUInt16LE(1, 22); // mono
+  data.writeUInt32LE(rate, 24);
+  data.writeUInt32LE(rate * 2, 28);
+  data.writeUInt16LE(2, 32);
+  data.writeUInt16LE(16, 34);
+  data.write('data', 36);
+  data.writeUInt32LE(data.length - 44, 40);
+  for (let i = 0; i < seconds * rate; i += 1) data.writeInt16LE(Math.round(6000 * Math.sin(i / 8)), 44 + i * 2);
+  return data;
+}
+
 await page.goto(url);
 await step('connect', async () => {
   await button('Settings').click();
@@ -143,6 +163,35 @@ await step('restore an earlier version', async () => {
   await page.waitForRequest((r) => r.url().includes('/audio?v=2'), { timeout: 60_000 });
   await button('گلِ').waitFor();
   await shot('episode');
+});
+await step('sound: style, own host, music', async () => {
+  await button('Undo changes').waitFor({ state: 'detached' });
+  await button('Sound, hosts and music').click();
+  await button('Lively').click();
+  await button('Add a host').click();
+  await page.getByLabel('Host name').fill('مهمان ۲');
+  await page.getByText("A name can't have digits").waitFor();
+  await page.getByLabel('Host name').fill('سارا');
+  await button('Voice Ganji').click();
+  await button('Host speed 0.9').click();
+  await button('Save host').click();
+  await button('Host سارا').waitFor();
+  await button('Intro music').click();
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('Upload music').click()]);
+  await chooser.setFiles({ name: 'موسیقی.wav', mimeType: 'audio/wav', buffer: tone(3) });
+  await button('Use موسیقی').click();
+  await button('Background music').click();
+  await button('Use موسیقی').click();
+  await button('Background volume Medium').click();
+  await shot('sound');
+  await button('Line 1, host Reza. Change host').click();
+  await button('Give to سارا').click();
+  expect((await listen(1)).startsWith('سارا: '), 'the own host is previewed');
+  const [request] = await Promise.all([page.waitForRequest((r) => r.method() === 'PUT'), button('Update audio').click()]);
+  const { sound } = request.postDataJSON();
+  expect(sound.style === 'lively' && sound.hosts[0].voice === 'ganji' && sound.intro && sound.background, JSON.stringify(sound));
+  await page.waitForRequest((r) => r.url().includes('/audio?v=3'), { timeout: 60_000 });
+  await button('Line 1, host سارا. Change host').waitFor();
 });
 await step('delete', async () => {
   page.once('dialog', (d) => d.accept());

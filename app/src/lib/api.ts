@@ -1,4 +1,16 @@
 export type Voice = { id: string; label: string; scriptName: string; aliases: string[] };
+export type Host = { name: string; voice: string; speed: number };
+export type Volume = 'soft' | 'medium' | 'strong';
+export type Sound = {
+  style: 'calm' | 'lively';
+  hosts: Host[];
+  /** Ids of uploaded music. */
+  intro: string | null;
+  outro: string | null;
+  background: string | null;
+  background_volume: Volume;
+};
+export type Track = { id: string; name: string; seconds: number };
 export type Status = 'queued' | 'running' | 'done' | 'failed';
 export type Episode = {
   id: string;
@@ -11,6 +23,8 @@ export type Episode = {
   created: number;
   /** Goes up each time the audio is remade. */
   revision?: number;
+  /** Missing or empty in older episodes. */
+  sound?: Partial<Sound>;
 };
 export type FullEpisode = Episode & { script: string };
 export type MarkingJob = { id: string; status: Status; progress: number; script: string | null; error: string | null };
@@ -30,11 +44,11 @@ export class ApiError extends Error {
 export function createApi({ url, code }: Connection) {
   const base = `${url.trim().replace(/\/+$/, '')}/api`;
 
-  async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T> {
+  async function call<T>(path: string, method = 'GET', body?: unknown, seconds = 20): Promise<T> {
     if (!url) throw new ApiError('Add your server address in Settings.', 0);
     const isFile = body instanceof ArrayBuffer;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
+    const timer = setTimeout(() => controller.abort(), seconds * 1000);
     let response: Response;
     try {
       response = await fetch(base + path, {
@@ -64,22 +78,26 @@ export function createApi({ url, code }: Connection) {
 
   return {
     voices: () => call<Voice[]>('/voices'),
-    startMarking: (script: string) => call<MarkingJob>('/diacritize', 'POST', { script }),
+    startMarking: (script: string, sound: Sound) => call<MarkingJob>('/diacritize', 'POST', { script, sound }),
     marking: (id: string) => call<MarkingJob>(`/diacritize/${id}`),
     dictionary: () => call<Dictionary>('/dictionary'),
     saveWord: (marked: string) => call<Dictionary>('/dictionary', 'PUT', { marked }),
     deleteWord: (word: string) => call<Dictionary>(`/dictionary/${encodeURIComponent(word)}`, 'DELETE'),
     episodes: () => call<Episode[]>('/episodes'),
     episode: (id: string) => call<FullEpisode>(`/episodes/${id}`),
-    createEpisode: (episode: { title: string; script: string; speed: number }, autoMarks = true) =>
+    createEpisode: (episode: { title: string; script: string; speed: number; sound: Sound }, autoMarks = true) =>
       call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true, auto_marks: autoMarks }),
-    updateScript: (id: string, script: string) => call<FullEpisode>(`/episodes/${id}`, 'PUT', { script }),
+    updateEpisode: (id: string, changes: { script: string; speed: number; sound: Sound }) =>
+      call<FullEpisode>(`/episodes/${id}`, 'PUT', changes),
+    music: () => call<Track[]>('/music'),
+    addMusic: (name: string, data: ArrayBuffer) => call<Track>(`/music?name=${encodeURIComponent(name)}`, 'POST', data, 180),
+    deleteMusic: (id: string) => call<void>(`/music/${id}`, 'DELETE'),
     versions: (id: string) => call<Version[]>(`/episodes/${id}/versions`),
     importScript: (data: ArrayBuffer) => call<{ script: string }>('/import', 'POST', data),
     /** Returns a link that works for ten minutes. */
-    preview: async (script: string, speed: number) => {
+    preview: async (script: string, speed: number, sound: Sound) => {
       if (script.length > 2_000) throw new ApiError('This line is too long to play on its own.', 0);
-      const { id } = await call<{ id: string }>('/preview', 'POST', { script, speed });
+      const { id } = await call<{ id: string }>('/preview', 'POST', { script, speed, sound });
       return `${base}/previews/${id}/audio`;
     },
     retry: (id: string) => call<FullEpisode>(`/episodes/${id}/retry`, 'POST'),

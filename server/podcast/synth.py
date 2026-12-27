@@ -11,12 +11,16 @@ import onnxruntime
 from piper_tts import PiperVoice, SynthesisConfig
 
 from . import espeak
+from .mix import MUSIC_RATE, Bed, decode_music, double_rate, jingle, level, limit
 from .script import Pause, items, join_and, normalize
+from .sound import Sound
 from .voices import THREADS, VOICES
 
 SAMPLE_RATE = 22050
 SENTENCE_PAUSE, TURN_PAUSE = 0.45, 0.8  # seconds
 CACHE_BYTES = 1_000_000_000
+# How much the voice varies, how much its rhythm varies, and how much slower it is.
+STYLES = {"calm": (0.5, 0.333, 1.0), "lively": (0.667, 0.8, 1.05)}
 _MODELS = {v.id: v.path for v in VOICES}
 _loaded: dict[str, PiperVoice] = {}
 # Held for one sentence at a time, so a preview can slip in while an episode is being made.
@@ -76,63 +80,110 @@ def _voice(voice_id: str) -> PiperVoice:
     return _loaded[voice_id]
 
 
-def _synthesize(voice: PiperVoice, phonemes: list[str], length_scale: float) -> np.ndarray:
-    audio = voice.phoneme_ids_to_audio(voice.phonemes_to_ids(phonemes), SynthesisConfig(length_scale=length_scale))
+def _synthesize(voice: PiperVoice, phonemes: list[str], config: SynthesisConfig) -> np.ndarray:
+    audio = voice.phoneme_ids_to_audio(voice.phonemes_to_ids(phonemes), config)
     peak = max(float(np.max(np.abs(audio), initial=0.0)), 1e-8)
     return (audio / peak * 0.9 * 32767).astype(np.int16)
 
 
-def say(voice_id: str, text: str, speed: float, cache: Cache | None = None) -> np.ndarray:
-    """One sentence as samples."""
+def say(voice_id: str, text: str, speed: float, cache: Cache | None = None, style: str = "calm") -> np.ndarray:
+    """One sentence as samples between -1 and 1."""
+    noise, rhythm, slower = STYLES[style]
+    speed = min(max(speed, 0.5), 2.0)
     with _SPEAKING:
         voice = _voice(voice_id)
         with espeak.LOCK:
             groups = [g for g in voice.phonemize(join_and(normalize(text))) if g]
-        # length_scale is inverse speed; other settings come from the voice.
-        length_scale = voice.config.length_scale / speed
+        # length_scale is inverse speed.
+        config = SynthesisConfig(length_scale=round(voice.config.length_scale * slower / speed, 4),
+                                 noise_scale=noise, noise_w_scale=rhythm)
         parts = []
         for phonemes in groups:
-            key = hashlib.sha256(json.dumps([_MODELS[voice_id].name, phonemes, round(length_scale, 4)]).encode()).hexdigest()
+            settings = [_MODELS[voice_id].name, phonemes, config.length_scale, noise, rhythm]
+            key = hashlib.sha256(json.dumps(settings).encode()).hexdigest()
             samples = cache.get(key) if cache else None
             if samples is None:
-                samples = _synthesize(voice, phonemes, length_scale)
+                samples = _synthesize(voice, phonemes, config)
                 if cache:
                     cache.put(key, samples)
             if parts:
                 parts.append(np.zeros(int(SENTENCE_PAUSE * SAMPLE_RATE), dtype=np.int16))
             parts.append(samples)
-    return np.concatenate(parts) if parts else np.zeros(0, dtype=np.int16)
+    return np.concatenate(parts) / 32768 if parts else np.zeros(0)
+
+
+class _Output:
+    """Encodes speech as it is made, with music around and under it if there is any."""
+
+    def __init__(self, file, sound: Sound, find_music: Callable[[str], Path]):
+        def load(music_id: str | None) -> np.ndarray | None:
+            return decode_music(find_music(music_id).read_bytes()) if music_id else None
+
+        self._file = file
+        self._stereo = bool(sound.music())
+        self._outro = sound.outro and jingle(load(sound.outro))
+        self._bed = Bed(load(sound.background), sound.background_volume) if sound.background else None
+        self.rate = MUSIC_RATE if self._stereo else SAMPLE_RATE
+        self.frames = 0
+        self._encoder = lameenc.Encoder()
+        self._encoder.set_bit_rate(128 if self._stereo else 96)
+        self._encoder.set_in_sample_rate(self.rate)
+        self._encoder.set_channels(2 if self._stereo else 1)
+        self._encoder.set_quality(5 if self._stereo else 3)
+        self._encoder.silence()
+        if sound.intro:
+            self._write(jingle(load(sound.intro)))
+
+    @property
+    def seconds(self) -> float:
+        return self.frames / self.rate
+
+    def _write(self, samples: np.ndarray) -> None:
+        self.frames += len(samples)
+        whole = (np.clip(samples, -1, 1) * 32767).astype(np.int16)
+        self._file.write(self._encoder.encode(whole.tobytes()))
+
+    def speech(self, mono: np.ndarray) -> None:
+        if not self._stereo:
+            return self._write(mono)
+        samples = np.repeat(double_rate(mono)[:, None], 2, axis=1)
+        if self._bed:
+            samples = limit(samples + self._bed.take(len(samples)), self.rate)
+        self._write(samples)
+
+    def silence(self, seconds: float) -> None:
+        self.speech(np.zeros(int(seconds * SAMPLE_RATE)))
+
+    def finish(self) -> None:
+        if self._bed:
+            self._write(self._bed.tail())
+        if self._outro is not None:
+            self._write(self._outro)
+        self._file.write(self._encoder.flush())
+
+
+def _no_music(music_id: str) -> Path:
+    raise ValueError("No music here.")
 
 
 def speak(script: str, out: Path, speed: float = 1.0,
           progress: Callable[[float], None] = lambda _: None,
           cancelled: Callable[[], bool] = lambda: False,
-          cache: Cache | None = None, timeline: Path | None = None) -> float:
+          cache: Cache | None = None, timeline: Path | None = None,
+          sound: Sound | None = None, find_music: Callable[[str], Path] = _no_music) -> float:
     """Returns the length in seconds. `out` appears only once the file is complete."""
-    parts = items(script)
+    sound = sound or Sound()
+    parts = items(script, sound.cast())
     total = sum(len(p.text) for p in parts if not isinstance(p, Pause))
     if not total:
         raise ValueError("The script has nothing to read.")
-    encoder = lameenc.Encoder()
-    encoder.set_bit_rate(96)
-    encoder.set_in_sample_rate(SAMPLE_RATE)
-    encoder.set_channels(1)
-    encoder.set_quality(3)
-    encoder.silence()
     partial = out.with_suffix(".part")
-    position = done = 0
+    done = 0
     spoken: list[dict] = []
     placed: float | None = None  # a pause from the script replaces the automatic one
     try:
         with partial.open("wb") as file:
-            def write(samples: np.ndarray) -> None:
-                nonlocal position
-                position += len(samples)
-                file.write(encoder.encode(samples.tobytes()))
-
-            def silence(seconds: float) -> None:
-                write(np.zeros(int(seconds * SAMPLE_RATE), dtype=np.int16))
-
+            output = _Output(file, sound, find_music)
             for part in parts:
                 if cancelled():
                     raise Cancelled
@@ -140,19 +191,20 @@ def speak(script: str, out: Path, speed: float = 1.0,
                     placed = (placed or 0.0) + part.seconds
                     continue
                 if placed is not None:
-                    silence(placed)
+                    output.silence(placed)
                 elif spoken:
-                    silence(SENTENCE_PAUSE if spoken[-1]["line"] == part.line else TURN_PAUSE)
+                    output.silence(SENTENCE_PAUSE if spoken[-1]["line"] == part.line else TURN_PAUSE)
                 placed = None
-                start = position
-                write(say(part.voice_id, part.text, speed, cache))
-                spoken.append({"line": part.line, "text": part.text, "start": round(start / SAMPLE_RATE, 3),
-                               "end": round(position / SAMPLE_RATE, 3)})
+                start = output.seconds
+                samples = say(part.voice_id, part.text, speed * part.speed, cache, sound.style)
+                output.speech(level(samples, SAMPLE_RATE))
+                spoken.append({"line": part.line, "text": part.text, "start": round(start, 3),
+                               "end": round(output.seconds, 3)})
                 done += len(part.text)
                 progress(done / total)
             if placed:
-                silence(placed)
-            file.write(encoder.flush())
+                output.silence(placed)
+            output.finish()
         partial.replace(out)
         if timeline:
             timeline.write_text(json.dumps(spoken, ensure_ascii=False), encoding="utf-8")
@@ -160,4 +212,4 @@ def speak(script: str, out: Path, speed: float = 1.0,
         partial.unlink(missing_ok=True)
         if cache:
             cache.prune()
-    return position / SAMPLE_RATE
+    return output.seconds

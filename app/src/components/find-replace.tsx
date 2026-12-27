@@ -4,13 +4,13 @@ import { Button, Card, Field, Note, Row } from '@/components/ui';
 import type { Voice } from '@/lib/api';
 import { replaceAll } from '@/lib/script';
 
-type Props = { script: string; voices: Voice[]; onChange: (script: string) => void };
+type Props = { script: string; hosts: Voice[]; onChange: (script: string) => void };
 
-export function FindReplace({ script, voices, onChange }: Props) {
+export function FindReplace({ script, hosts, onChange }: Props) {
   const [find, setFind] = useState('');
   const [replacement, setReplacement] = useState('');
   const [done, setDone] = useState<number | null>(null);
-  const result = useMemo(() => replaceAll(script, voices, find, replacement.trim()), [script, voices, find, replacement]);
+  const result = useMemo(() => replaceAll(script, hosts, find, replacement.trim()), [script, hosts, find, replacement]);
 
   const edit = (set: (text: string) => void) => (text: string) => {
     set(text);

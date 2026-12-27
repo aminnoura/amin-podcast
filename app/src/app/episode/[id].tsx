@@ -4,15 +4,19 @@ import { Platform, StyleSheet, Text } from 'react-native';
 
 import { Player } from '@/components/player';
 import { ScriptEditor } from '@/components/script-editor';
+import { SoundSettings } from '@/components/sound-settings';
 import { Versions } from '@/components/versions';
 import { Button, Card, Note, Progress, Row, Screen } from '@/components/ui';
-import type { FullEpisode } from '@/lib/api';
+import type { FullEpisode, Sound } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
 import { confirmDelete } from '@/lib/confirm';
 import { describe, messageOf } from '@/lib/format';
 import { shareAudio } from '@/lib/share';
+import { DEFAULT_SOUND, sameSound } from '@/lib/sound';
 import { useTheme } from '@/lib/theme';
 import { usePoll } from '@/lib/use-poll';
+
+type Edits = { script?: string; sound?: Sound; speed?: number };
 
 const unfinished = (e: FullEpisode) => e.status === 'queued' || e.status === 'running';
 
@@ -22,7 +26,7 @@ export default function EpisodeScreen() {
   const theme = useTheme();
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [edited, setEdited] = useState<string | null>(null);
+  const [edits, setEdits] = useState<Edits>({});
   const [updating, setUpdating] = useState(false);
   const load = useCallback(() => api.episode(id), [api, id]);
   const { data: episode, error: loadError, reload } = usePoll(load, unfinished);
@@ -57,14 +61,16 @@ export default function EpisodeScreen() {
     await attempt(() => shareAudio(api.audioUrl(episode), episode.title));
     setSharing(false);
   };
-  const changed = edited !== null && edited !== episode.script;
+  const saved = { script: episode.script, speed: episode.speed, sound: { ...DEFAULT_SOUND, ...episode.sound } };
+  const next = { ...saved, ...edits };
+  const changed = next.script !== saved.script || next.speed !== saved.speed || !sameSound(next.sound, saved.sound);
+  const edit = (change: Edits) => setEdits((old) => ({ ...old, ...change }));
   const update = async () => {
-    if (edited === null) return;
     setUpdating(true);
     await attempt(async () => {
-      await api.updateScript(id, edited);
+      await api.updateEpisode(id, next);
       await reload();
-      setEdited(null);
+      setEdits({});
     });
     setUpdating(false);
   };
@@ -130,19 +136,21 @@ export default function EpisodeScreen() {
         <>
           {changed && (
             <Row>
-              <Button kind="primary" title="Update audio" busy={updating} disabled={!edited?.trim()} onPress={update} />
-              <Button title="Undo changes" disabled={updating} onPress={() => setEdited(null)} />
+              <Button kind="primary" title="Update audio" busy={updating} disabled={!next.script.trim()} onPress={update} />
+              <Button title="Undo changes" disabled={updating} onPress={() => setEdits({})} />
             </Row>
           )}
+          <SoundSettings api={api} sound={next.sound} speed={next.speed} onChange={edit} />
           <ScriptEditor
             api={api}
-            script={edited ?? episode.script}
+            script={next.script}
             original={episode.script}
-            speed={episode.speed}
+            speed={next.speed}
+            sound={next.sound}
             hint="Heard a mistake? Tap the word to fix how it is read, then update the audio."
-            onChange={setEdited}
+            onChange={(script) => edit({ script })}
           />
-          <Versions api={api} episode={episode} onRestore={setEdited} />
+          <Versions api={api} episode={episode} onRestore={(script) => edit({ script })} />
         </>
       )}
     </Screen>

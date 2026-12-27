@@ -1,11 +1,12 @@
 import type { Voice } from './api';
 import { splitWords } from './marks';
+import { hostKey } from './sound';
 
 const MARK = '[\\u064b-\\u0652\\u0654\\u0670]';
 const LETTER = '[\\u0621-\\u063a\\u0641-\\u0652\\u0654\\u0670\\u067e\\u0686\\u0698\\u06a9\\u06af\\u06cc]';
 const ANY_MARK = new RegExp(MARK, 'g');
 const PAUSE = /(\[\s*(?:مکث|pause)\s*[\d۰-۹٠-٩.٫]*\s*\])/i;
-const LABEL = /^\s*([^\s:：]+)\s*[:：]\s*/;
+const LABEL = /^\s*([^:：[\]]{1,60}?)\s*[:：]\s*/;
 
 export const PAUSES = [1, 2, 3, 5, 10];
 export const pauseTag = (seconds: number) => `[مکث ${seconds.toLocaleString('fa-IR')}]`;
@@ -20,11 +21,11 @@ export type Line = {
 const stripMarks = (text: string) => text.replace(ANY_MARK, '');
 
 /** Lines without a host name belong to the host before them, as on the server. */
-export function parseLines(script: string, voices: Voice[]): Line[] {
-  let voice = voices.at(0);
+export function parseLines(script: string, hosts: Voice[]): Line[] {
+  let voice = hosts.at(0);
   return script.split('\n').map((raw) => {
     const match = LABEL.exec(raw);
-    const named = match && voices.find((v) => v.aliases.includes(stripMarks(match[1]).toLowerCase()));
+    const named = match && hosts.find((v) => v.aliases.includes(hostKey(match[1])));
     if (!match || !named) return { label: '', text: raw, voice };
     voice = named;
     return { label: match[0], text: raw.slice(match[0].length), voice };
@@ -95,11 +96,11 @@ function finder(find: string): RegExp | null {
 }
 
 /** Host names and pauses are left alone. */
-export function replaceAll(script: string, voices: Voice[], find: string, replacement: string) {
+export function replaceAll(script: string, hosts: Voice[], find: string, replacement: string) {
   const pattern = finder(find);
   let count = 0;
   if (!pattern) return { script, count };
-  const lines = parseLines(script, voices).map((line) => ({
+  const lines = parseLines(script, hosts).map((line) => ({
     ...line,
     text: line.text
       .split(PAUSE)
