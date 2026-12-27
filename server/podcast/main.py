@@ -46,6 +46,10 @@ class EpisodeIn(ScriptIn):
     auto_marks: bool = True  # False: never add marks, also not to lines written later
 
 
+class TitleIn(BaseModel):
+    title: str = Field(max_length=200)
+
+
 class EditIn(BaseModel):
     """What is left out stays as it is."""
 
@@ -294,6 +298,22 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
         if old["script"] != body.script:
             store.keep_version(old)
         return updated
+
+    @api.patch("/episodes/{episode_id}")
+    def rename(episode_id: str, body: TitleIn):
+        return found(store.update(episode_id, title=body.title.strip()))
+
+    @api.post("/episodes/{episode_id}/duplicate", status_code=201)
+    def duplicate(episode_id: str):
+        episode = found(store.get(episode_id))
+        if episode["status"] in ("queued", "running"):
+            raise HTTPException(409, "This episode is still being created.")
+        return found(store.duplicate(episode_id, f"{episode['title'][:190]} (copy)".strip()))
+
+    @api.get("/episodes/{episode_id}/timeline")
+    def timeline(episode_id: str):
+        found(store.get(episode_id))
+        return store.read_timeline(episode_id)
 
     @api.get("/episodes/{episode_id}/versions")
     def versions(episode_id: str):

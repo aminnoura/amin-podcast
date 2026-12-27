@@ -13,6 +13,8 @@ them, and [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the resul
 - Import a `.txt` or `.docx` file.
 - Use your own host names, each with one of four voices and its own speed.
 - Add your own intro, outro and background music, and choose a calm or lively style.
+- Follow the text while listening, jump between chapters, and use the speed control, the sleep timer
+  and the lock-screen controls.
 - Skip the vowel marks, to read the text exactly as written.
 
 **Status:** the server, web app and Docker image work. The iOS and Android apps use the same code
@@ -26,7 +28,8 @@ but are not fully tested yet.
 ```
 
 A line that starts with a host's name switches voice. Other lines stay with the current host.
-`[مکث ۲]` is a two-second pause (up to ten).
+`[مکث ۲]` is a two-second pause (up to ten). A line like `# عنوان` starts a chapter: it is shown in the
+app and saved in the MP3, but not read aloud.
 
 ## Run the server
 

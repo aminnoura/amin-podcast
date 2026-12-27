@@ -13,8 +13,8 @@ export const DEFAULT_SOUND: Sound = {
 
 const LETTERS: Record<string, string> = { ي: 'ی', ى: 'ی', ك: 'ک', ة: 'ه', ۀ: 'ه', ـ: '' };
 
-/** How a host name is compared, as on the server: without marks, extra spaces, case or Arabic letter forms. */
-export const hostKey = (name: string) =>
+/** For comparing names, as on the server: without marks, extra spaces, case or Arabic letter forms. */
+export const plainText = (name: string) =>
   name
     .replace(/[يىكةۀـ]/g, (letter) => LETTERS[letter])
     .replace(/[\u064b-\u0652\u0654\u0670\u200e\u200f\ufeff]/g, '')
@@ -23,14 +23,14 @@ export const hostKey = (name: string) =>
     .split(/\s+/)
     .join(' ');
 
-const isFor = (voice: Voice) => (host: Host) => voice.aliases.includes(hostKey(host.name));
+const isFor = (voice: Voice) => (host: Host) => voice.aliases.includes(plainText(host.name));
 
 /** Everyone the script can name: the built-in hosts, then the user's own. */
 export function hostsOf(voices: Voice[], sound: Sound): Voice[] {
   const own = sound.hosts.filter((host) => !voices.some((voice) => isFor(voice)(host)));
   return [
     ...voices,
-    ...own.map((host) => ({ id: `own ${host.name}`, label: host.name, scriptName: host.name, aliases: [hostKey(host.name)] })),
+    ...own.map((host) => ({ id: `own ${host.name}`, label: host.name, scriptName: host.name, aliases: [plainText(host.name)] })),
   ];
 }
 
@@ -41,9 +41,9 @@ export function settingsOf(host: Voice, sound: Sound): Host {
 
 /** Saves a host's settings. A built-in host with nothing changed isn't stored. */
 export function withHost(voices: Voice[], sound: Sound, next: Host): Sound {
-  const key = hostKey(next.name);
+  const key = plainText(next.name);
   const builtIn = voices.find((voice) => voice.aliases.includes(key));
-  const same = (host: Host) => (builtIn ? isFor(builtIn)(host) : hostKey(host.name) === key);
+  const same = (host: Host) => (builtIn ? isFor(builtIn)(host) : plainText(host.name) === key);
   const unchanged = builtIn && next.voice === builtIn.id && next.speed === 1;
   const at = sound.hosts.findIndex(same);
   const others = sound.hosts.filter((host) => !same(host));
@@ -53,12 +53,12 @@ export function withHost(voices: Voice[], sound: Sound, next: Host): Sound {
 
 export const withoutHost = (sound: Sound, name: string): Sound => ({
   ...sound,
-  hosts: sound.hosts.filter((host) => hostKey(host.name) !== hostKey(name)),
+  hosts: sound.hosts.filter((host) => plainText(host.name) !== plainText(name)),
 });
 
 /** What is wrong with a new host name, or null. */
 export function nameProblem(name: string, hosts: Voice[]): string | null {
-  const key = hostKey(name);
+  const key = plainText(name);
   if (!key) return 'Write a name.';
   if (/[:：[\]\d۰-۹٠-٩]/.test(name)) return "A name can't have digits, colons or brackets.";
   if (hosts.some((host) => host.aliases.includes(key))) return 'There is already a host with this name.';

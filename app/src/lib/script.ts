@@ -1,6 +1,6 @@
 import type { Voice } from './api';
 import { splitWords } from './marks';
-import { hostKey } from './sound';
+import { plainText } from './sound';
 
 const MARK = '[\\u064b-\\u0652\\u0654\\u0670]';
 const LETTER = '[\\u0621-\\u063a\\u0641-\\u0652\\u0654\\u0670\\u067e\\u0686\\u0698\\u06a9\\u06af\\u06cc]';
@@ -8,14 +8,19 @@ const ANY_MARK = new RegExp(MARK, 'g');
 const PAUSE = /(\[\s*(?:مکث|pause)\s*[\d۰-۹٠-٩.٫]*\s*\])/i;
 const LABEL = /^\s*([^:：[\]]{1,60}?)\s*[:：]\s*/;
 
+/** A line like "# عنوان" starts a chapter. It is shown, not read aloud. */
+const CHAPTER = /^\s*#+\s*([^\s#].*?)\s*$/;
+
+export const CHAPTER_TAG = '# عنوان فصل';
 export const PAUSES = [1, 2, 3, 5, 10];
 export const pauseTag = (seconds: number) => `[مکث ${seconds.toLocaleString('fa-IR')}]`;
 
 export type Line = {
-  /** The host name as written, with its colon, or '' when the line has none. */
+  /** The host name with its colon, or the whole chapter line, as written. '' when the line has neither. */
   label: string;
   text: string;
   voice?: Voice;
+  chapter?: string;
 };
 
 const stripMarks = (text: string) => text.replace(ANY_MARK, '');
@@ -24,8 +29,10 @@ const stripMarks = (text: string) => text.replace(ANY_MARK, '');
 export function parseLines(script: string, hosts: Voice[]): Line[] {
   let voice = hosts.at(0);
   return script.split('\n').map((raw) => {
+    const chapter = CHAPTER.exec(raw)?.[1];
+    if (chapter) return { label: raw, text: '', voice, chapter };
     const match = LABEL.exec(raw);
-    const named = match && hosts.find((v) => v.aliases.includes(hostKey(match[1])));
+    const named = match && hosts.find((v) => v.aliases.includes(plainText(match[1])));
     if (!match || !named) return { label: '', text: raw, voice };
     voice = named;
     return { label: match[0], text: raw.slice(match[0].length), voice };
@@ -36,7 +43,7 @@ export const joinLines = (lines: Line[]) => lines.map((line) => line.label + lin
 
 /** Only this line changes host: a following line that relied on its name gets its own. */
 export function setHost(lines: Line[], index: number, voice: Voice): Line[] {
-  const next = lines.findIndex((line, i) => i > index && (line.label || line.text.trim()));
+  const next = lines.findIndex((line, i) => i > index && !line.chapter && (line.label || line.text.trim()));
   return lines.map((line, i) => {
     if (i === index) return { ...line, label: `${voice.scriptName}: `, voice };
     if (i === next && !line.label && line.voice) return { ...line, label: `${line.voice.scriptName}: ` };

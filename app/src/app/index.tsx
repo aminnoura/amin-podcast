@@ -1,11 +1,13 @@
 import { router } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text } from 'react-native';
 
-import { Button, Card, Note, Row, Screen } from '@/components/ui';
+import { Button, Card, Field, Note, Row, Screen } from '@/components/ui';
 import type { Episode } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
 import { describe } from '@/lib/format';
+import { SORTS, organise, type Sort } from '@/lib/organise';
+import { usePref } from '@/lib/prefs';
 import { useTheme } from '@/lib/theme';
 import { usePoll } from '@/lib/use-poll';
 
@@ -17,6 +19,9 @@ export default function Episodes() {
   const connected = Boolean(connection.url && connection.code);
   const load = useCallback(() => (connected ? api.episodes() : Promise.resolve([])), [api, connected]);
   const { data, error, reload } = usePoll(load, anyRunning);
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = usePref<Sort>('sort', 'newest');
+  const shown = useMemo(() => organise(data ?? [], search, sort), [data, search, sort]);
 
   return (
     <Screen>
@@ -38,7 +43,18 @@ export default function Episodes() {
         </>
       )}
       {connected && !error && data?.length === 0 && <Note>No episodes yet. Write a script to create your first one.</Note>}
-      {data?.map((episode) => (
+      {data !== null && (data.length > 1 || search !== '') && (
+        <>
+          <Field label="Search titles" value={search} onChangeText={setSearch} autoCorrect={false} />
+          <Row>
+            {SORTS.map(({ sort: value, label }) => (
+              <Button key={value} title={label} label={`Sort by ${label}`} selected={sort === value} onPress={() => setSort(value)} />
+            ))}
+          </Row>
+          {shown.length === 0 && <Note>No episode title matches.</Note>}
+        </>
+      )}
+      {shown.map((episode) => (
         <Pressable
           key={episode.id}
           accessibilityRole="button"

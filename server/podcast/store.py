@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import threading
 import time
 import uuid
@@ -77,6 +78,28 @@ class Store:
 
     def timeline(self, episode_id: str) -> Path:
         return self.episodes / f"{episode_id}.timeline"
+
+    def read_timeline(self, episode_id: str) -> dict:
+        """When each sentence and chapter starts. Empty for audio made before this was saved."""
+        path = self.timeline(episode_id)
+        with self._lock:
+            found = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        if isinstance(found, list):  # an earlier format, without chapters
+            found = {"sentences": found}
+        return {"sentences": [], "chapters": []} | found
+
+    def duplicate(self, episode_id: str, title: str) -> dict | None:
+        """A separate copy, with its audio but without its earlier versions."""
+        with self._lock:
+            episode = self.get(episode_id)
+            if not episode:
+                return None
+            copy = episode | {"id": uuid.uuid4().hex, "title": title, "created": time.time(), "revision": 0}
+            for file in (self.audio, self.timeline):
+                if file(episode_id).exists():
+                    shutil.copyfile(file(episode_id), file(copy["id"]))
+            self._write(self._path(copy["id"]), copy)
+            return copy
 
     def list_versions(self, episode_id: str) -> list[dict]:
         """Earlier scripts, newest first."""

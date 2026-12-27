@@ -4,7 +4,7 @@ from podcast.diacritize import Diacritizer
 from podcast.espeak import sounds
 from podcast.phrasing import add_commas
 from podcast.sound import Sound
-from podcast.script import Pause, Speech, items, join_and, normalize, number_to_words, strip_marks
+from podcast.script import Chapter, Pause, Speech, has_speech, items, join_and, normalize, number_to_words, strip_marks
 
 # Sentence -> what the pronunciation model answered, so tests don't need the 400 MB model.
 ANSWERS = {
@@ -124,3 +124,11 @@ def test_own_host_names():
 
 def test_two_word_built_in_host():
     assert turns("گنجی ادبی: سلام\nگنجی: سلام") == [("ganji_adabi", "سلام"), ("ganji", "سلام")]
+
+
+def test_chapters_are_not_read_or_changed():
+    script = "# فصل ۱: خانه بزرگ\nامیر: خانه بزرگ\n#\n## پایان"
+    assert [i for i in items(script) if not isinstance(i, Speech)] == [Chapter("فصل ۱: خانه بزرگ"), Chapter("پایان")]
+    assert turns(script) == [("amir", "خانه بزرگ")]
+    assert mark(script).split("\n")[:2] == ["# فصل ۱: خانه بزرگ", "امیر: خانهٔ بزرگ"]
+    assert not has_speech("# فقط عنوان")

@@ -28,6 +28,10 @@ export type Episode = {
 };
 export type FullEpisode = Episode & { script: string };
 export type MarkingJob = { id: string; status: Status; progress: number; script: string | null; error: string | null };
+export type Sentence = { line: number; text: string; start: number; end: number };
+export type Chapter = { title: string; start: number };
+/** When everything is said, in seconds. Empty for audio made before this was saved. */
+export type Timeline = { sentences: Sentence[]; chapters: Chapter[] };
 export type Version = { script: string; saved: number };
 export type Dictionary = Record<string, string>;
 export type Connection = { url: string; code: string };
@@ -84,6 +88,9 @@ export function createApi({ url, code }: Connection) {
     saveWord: (marked: string) => call<Dictionary>('/dictionary', 'PUT', { marked }),
     deleteWord: (word: string) => call<Dictionary>(`/dictionary/${encodeURIComponent(word)}`, 'DELETE'),
     episodes: () => call<Episode[]>('/episodes'),
+    timeline: (id: string) => call<Timeline>(`/episodes/${id}/timeline`),
+    rename: (id: string, title: string) => call<FullEpisode>(`/episodes/${id}`, 'PATCH', { title }),
+    duplicate: (id: string) => call<FullEpisode>(`/episodes/${id}/duplicate`, 'POST'),
     episode: (id: string) => call<FullEpisode>(`/episodes/${id}`),
     createEpisode: (episode: { title: string; script: string; speed: number; sound: Sound }, autoMarks = true) =>
       call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true, auto_marks: autoMarks }),

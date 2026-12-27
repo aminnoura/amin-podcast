@@ -2,11 +2,12 @@ import json
 
 import numpy as np
 import pytest
+from mutagen.id3 import ID3
 
 from podcast import synth
 from podcast.mix import BED_TAIL, MUSIC_RATE
 from podcast.sound import Sound
-from podcast.synth import SAMPLE_RATE, SENTENCE_PAUSE, TURN_PAUSE, Cache, speak
+from podcast.synth import CHAPTER_PAUSE, SAMPLE_RATE, SENTENCE_PAUSE, TURN_PAUSE, Cache, speak
 from podcast.voices import VOICES
 
 
@@ -52,7 +53,7 @@ def test_update_speaks_only_what_changed(tmp_path, spoken):
 def test_pause_lengths_and_timeline(tmp_path, spoken):
     seconds = speak("یک. دو.\nامیر: سه [مکث ۲] چهار [مکث ۱]", tmp_path / "a.mp3", timeline=tmp_path / "t")
     assert seconds == pytest.approx(4 + SENTENCE_PAUSE + TURN_PAUSE + 2 + 1, abs=0.01)
-    timeline = json.loads((tmp_path / "t").read_text())
+    timeline = json.loads((tmp_path / "t").read_text())["sentences"]
     assert [(t["line"], t["text"]) for t in timeline] == [(0, "یک."), (0, "دو."), (1, "سه"), (1, "چهار")]
     assert timeline[3]["start"] - timeline[2]["end"] == pytest.approx(2, abs=0.01)
 
@@ -89,6 +90,19 @@ def test_music_moves_the_timeline(tmp_path, spoken, monkeypatch):
     (tmp_path / "music").write_bytes(b"x")
     ids = {name: "a" * 32 for name in ("intro", "outro", "background")}
     seconds = speak("سلام", tmp_path / "a.mp3", timeline=tmp_path / "t", sound=Sound(**ids), find_music=lambda _: tmp_path / "music")
-    [line] = json.loads((tmp_path / "t").read_text())
+    [line] = json.loads((tmp_path / "t").read_text())["sentences"]
     assert (line["start"], line["end"]) == (5, 6)
     assert seconds == pytest.approx(5 + 1 + BED_TAIL + 5, abs=0.01)
+
+
+def test_chapters_are_saved_in_the_mp3(tmp_path, spoken):
+    out = tmp_path / "a.mp3"
+    seconds = speak("# آغاز\nسلام\n# پایان\nبله\n# بدون متن", out, timeline=tmp_path / "t")
+    second = 1 + CHAPTER_PAUSE
+    assert json.loads((tmp_path / "t").read_text())["chapters"] == [
+        {"title": "آغاز", "start": 0}, {"title": "پایان", "start": pytest.approx(second, abs=0.01)}]
+    tags = ID3(out)
+    chapters = sorted(tags.getall("CHAP"), key=lambda c: c.start_time)
+    assert [str(c.sub_frames["TIT2"]) for c in chapters] == ["آغاز", "پایان"]
+    assert chapters[1].end_time == pytest.approx(seconds * 1000, abs=2)
+    assert tags.getall("CTOC")[0].child_element_ids == ["chp0", "chp1"]

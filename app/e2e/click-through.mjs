@@ -71,7 +71,7 @@ await step('import a file', async () => {
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('Import a file').click()]);
   await chooser.setFiles({ name: 'قسمت.txt', mimeType: 'text/plain', buffer: Buffer.from('رضا: سلام\r\nامیر: خوبی') });
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'رضا: سلام\nامیر: خوبی'));
-  expect((await page.getByLabel('Title').inputValue()) === 'قسمت', 'title from the file name');
+  expect((await page.getByLabel('Title', { exact: true }).inputValue()) === 'قسمت', 'title from the file name');
 });
 await step('write, with a pause at the cursor', async () => {
   await button('Add Amir line').click();
@@ -192,6 +192,61 @@ await step('sound: style, own host, music', async () => {
   expect(sound.style === 'lively' && sound.hosts[0].voice === 'ganji' && sound.intro && sound.background, JSON.stringify(sound));
   await page.waitForRequest((r) => r.url().includes('/audio?v=3'), { timeout: 60_000 });
   await button('Line 1, host سارا. Change host').waitFor();
+});
+await step('chapters and following the text', async () => {
+  await button('Edit text').click();
+  await script().fill(`# آغاز\n${await script().inputValue()}\n# پایان ۲\nرضا: تمام شد.`);
+  await button('Update audio').click();
+  await page.waitForRequest((r) => r.url().includes('/audio?v=4'), { timeout: 60_000 });
+  await button('Fix words').click();
+  await button('Follow the text').click();
+  const last = page.getByRole('button', { name: /^تمام شد/ }).first();
+  await last.click();
+  await page.locator('[aria-selected="true"]', { hasText: 'تمام شد' }).first().waitFor();
+  await button('Chapters').click();
+  await button('Chapter آغاز').click();
+  await page.locator('[aria-selected="true"]', { hasText: 'تمام شد' }).first().waitFor({ state: 'detached' });
+  await shot('follow');
+});
+await step('playback speed and sleep at the end of a chapter', async () => {
+  await button('Playback speed 1').click();
+  await button('Play at 2').click();
+  const speed = () => page.evaluate(() => [...document.querySelectorAll('audio')].map((a) => a.playbackRate));
+  await button('Chapters').click();
+  await button('Chapter پایان ۲').click();
+  await button('Back 15 seconds').click();
+  await button('Sleep timer, Off').click();
+  await button('End of chapter').click();
+  await button('Play').click();
+  await button('Pause').waitFor();
+  console.log('     playback rates', await speed());
+  await button('Play').waitFor({ timeout: 40_000 });
+  await button('Sleep timer, Off').waitFor();
+});
+await step('continue after a reload', async () => {
+  await button('Chapters').click();
+  await button('Chapter پایان ۲').click();
+  await page.waitForTimeout(500);
+  await page.reload();
+  await page.locator('[aria-selected="true"]', { hasText: 'تمام شد' }).first().waitFor();
+  await button('Playback speed 2').waitFor();
+});
+await step('rename, duplicate, search and sort', async () => {
+  await button('Rename').click();
+  await page.getByLabel('New title').fill('قسمت دوم');
+  await button('Save title').click();
+  await page.getByRole('heading', { name: 'قسمت دوم', exact: true }).waitFor();
+  await button('Duplicate').click();
+  await page.getByRole('heading', { name: 'قسمت دوم (copy)' }).waitFor();
+  await page.goto(url);
+  await page.getByLabel('Search titles').fill('COPY');
+  await page.getByText('قسمت دوم', { exact: true }).waitFor({ state: 'detached' });
+  await button('Sort by Title').click();
+  await page.getByText('قسمت دوم (copy)').click();
+  page.once('dialog', (d) => d.accept());
+  await button('Delete').click();
+  await page.getByLabel('Search titles').fill('');
+  await page.getByText('قسمت دوم', { exact: true }).click();
 });
 await step('delete', async () => {
   page.once('dialog', (d) => d.accept());

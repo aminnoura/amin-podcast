@@ -1,9 +1,9 @@
-import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { Api, Sound } from './api';
 import { messageOf } from './format';
-import { release, takeOver } from './now-playing';
+import { prepareAudio, release, takeOver } from './now-playing';
 
 const LINK_LIFE = 9 * 60_000; // the server keeps a preview for ten minutes
 
@@ -26,7 +26,7 @@ export function usePreview(api: Api, speed: number, sound: Sound) {
     }
   }, [player]);
   useEffect(() => {
-    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    prepareAudio();
     return () => release(stop);
   }, [stop]);
 

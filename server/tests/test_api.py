@@ -242,3 +242,29 @@ def test_edit_keeps_the_sound_it_does_not_mention(client):
     done = wait(client, url)
     assert done["sound"]["style"] == "lively" and done["sound"]["hosts"][0]["name"] == "سارا" and done["speed"] == 1.1
     assert done["script"].startswith("سارا: ")
+
+
+def test_rename_and_duplicate(client):
+    made = client.post("/api/episodes", json={"title": "یک", "script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    assert client.patch(url, json={"title": " دو "}, headers=CODE).json()["title"] == "دو"
+    copy = client.post(url + "/duplicate", headers=CODE)
+    assert copy.status_code == 201 and copy.json()["title"] == "دو (copy)"
+    client.delete(url, headers=CODE)
+    copy_url = f"/api/episodes/{copy.json()['id']}"
+    assert client.get(copy_url + "/audio").content == b"0123456789"
+    assert client.patch(url, json={"title": "x"}, headers=CODE).status_code == 404
+    assert client.patch(copy_url, json={"title": "x"}).status_code == 401
+    assert client.post(copy_url + "/duplicate").status_code == 401
+
+
+def test_timeline(client, tmp_path):
+    made = client.post("/api/episodes", json={"script": "سلام", "marked": True}, headers=CODE).json()
+    url = f"/api/episodes/{made['id']}"
+    wait(client, url)
+    assert client.get(url + "/timeline", headers=CODE).json() == {"sentences": [], "chapters": []}
+    path = tmp_path / "data" / "episodes" / f"{made['id']}.timeline"
+    path.write_text('[{"line": 0, "text": "سلام", "start": 0, "end": 1}]', encoding="utf-8")
+    assert len(client.get(url + "/timeline", headers=CODE).json()["sentences"]) == 1
+    assert client.get(url + "/timeline").status_code == 401

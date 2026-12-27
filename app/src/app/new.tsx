@@ -8,7 +8,7 @@ import { useAppState } from '@/lib/app-state';
 import { confirm } from '@/lib/confirm';
 import { messageOf } from '@/lib/format';
 import { pickFile } from '@/lib/pick-file';
-import { insertAt, pauseTag } from '@/lib/script';
+import { CHAPTER_TAG, insertAt, pauseTag } from '@/lib/script';
 import { hostsOf } from '@/lib/sound';
 
 const MAX = 20_000;
@@ -50,6 +50,10 @@ export default function NewEpisode() {
     const position = Math.min(cursor.current ?? draft.script.length, draft.script.length);
     setDraft({ script: insertAt(draft.script, position, pauseTag(2)) });
   };
+  const addChapter = () => {
+    const start = draft.script.trimEnd();
+    setDraft({ script: `${start}${start ? '\n' : ''}${CHAPTER_TAG}\n` });
+  };
   const importFile = () =>
     run('file', async () => {
       const file = await pickFile('script');
@@ -87,6 +91,7 @@ export default function NewEpisode() {
           <Button key={voice.id} title={`Add ${voice.label} line`} onPress={() => addLine(voice)} />
         ))}
         <Button title="Add pause" onPress={addPause} />
+        <Button title="Add chapter" onPress={addChapter} />
       </Row>
       <SoundSettings api={api} sound={draft.sound} speed={draft.speed} onChange={setDraft} />
       {error && <Note error>{error}</Note>}

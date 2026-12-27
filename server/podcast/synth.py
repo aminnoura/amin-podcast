@@ -11,13 +11,14 @@ import onnxruntime
 from piper_tts import PiperVoice, SynthesisConfig
 
 from . import espeak
+from .chapters import write_chapters
 from .mix import MUSIC_RATE, Bed, decode_music, double_rate, jingle, level, limit
-from .script import Pause, items, join_and, normalize
+from .script import Chapter, Pause, Speech, items, join_and, normalize
 from .sound import Sound
 from .voices import THREADS, VOICES
 
 SAMPLE_RATE = 22050
-SENTENCE_PAUSE, TURN_PAUSE = 0.45, 0.8  # seconds
+SENTENCE_PAUSE, TURN_PAUSE, CHAPTER_PAUSE = 0.45, 0.8, 1.5  # seconds
 CACHE_BYTES = 1_000_000_000
 # How much the voice varies, how much its rhythm varies, and how much slower it is.
 STYLES = {"calm": (0.5, 0.333, 1.0), "lively": (0.667, 0.8, 1.05)}
@@ -174,13 +175,15 @@ def speak(script: str, out: Path, speed: float = 1.0,
     """Returns the length in seconds. `out` appears only once the file is complete."""
     sound = sound or Sound()
     parts = items(script, sound.cast())
-    total = sum(len(p.text) for p in parts if not isinstance(p, Pause))
+    total = sum(len(p.text) for p in parts if isinstance(p, Speech))
     if not total:
         raise ValueError("The script has nothing to read.")
     partial = out.with_suffix(".part")
     done = 0
     spoken: list[dict] = []
     placed: float | None = None  # a pause from the script replaces the automatic one
+    chapters: list[dict] = []
+    starting: list[str] = []  # chapters that begin with the next sentence
     try:
         with partial.open("wb") as file:
             output = _Output(file, sound, find_music)
@@ -190,12 +193,19 @@ def speak(script: str, out: Path, speed: float = 1.0,
                 if isinstance(part, Pause):
                     placed = (placed or 0.0) + part.seconds
                     continue
+                if isinstance(part, Chapter):
+                    starting.append(part.title)
+                    continue
                 if placed is not None:
                     output.silence(placed)
                 elif spoken:
-                    output.silence(SENTENCE_PAUSE if spoken[-1]["line"] == part.line else TURN_PAUSE)
+                    same_line = spoken[-1]["line"] == part.line
+                    output.silence(CHAPTER_PAUSE if starting else SENTENCE_PAUSE if same_line else TURN_PAUSE)
                 placed = None
                 start = output.seconds
+                # A chapter before the first sentence also covers the intro.
+                chapters += [{"title": title, "start": round(start, 3) if spoken else 0.0} for title in starting]
+                starting = []
                 samples = say(part.voice_id, part.text, speed * part.speed, cache, sound.style)
                 output.speech(level(samples, SAMPLE_RATE))
                 spoken.append({"line": part.line, "text": part.text, "start": round(start, 3),
@@ -205,9 +215,10 @@ def speak(script: str, out: Path, speed: float = 1.0,
             if placed:
                 output.silence(placed)
             output.finish()
+        write_chapters(partial, chapters, output.seconds)
         partial.replace(out)
         if timeline:
-            timeline.write_text(json.dumps(spoken, ensure_ascii=False), encoding="utf-8")
+            timeline.write_text(json.dumps({"sentences": spoken, "chapters": chapters}, ensure_ascii=False), encoding="utf-8")
     finally:
         partial.unlink(missing_ok=True)
         if cache:

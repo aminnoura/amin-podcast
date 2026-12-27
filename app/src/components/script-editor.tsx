@@ -108,6 +108,13 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
         <>
           <Note>{hint}</Note>
           {lines.map((line, i) => {
+            if (line.chapter) {
+              return (
+                <Text key={i} accessibilityRole="header" style={[styles.chapter, { color: theme.text }]}>
+                  {line.chapter}
+                </Text>
+              );
+            }
             if (!line.text.trim()) return null;
             const active = preview.active?.key === i ? preview.active : null;
             const readable = line.parts.some((part) => part.kind === 'word') || /[a-z0-9]/i.test(line.text);
@@ -212,5 +219,6 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
 const styles = StyleSheet.create({
   input: { height: 400 },
   head: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
+  chapter: { fontSize: 20, fontWeight: '700', writingDirection: 'rtl', textAlign: 'right' },
   script: { fontSize: 20, lineHeight: 42, writingDirection: 'rtl', textAlign: 'right' },
 });

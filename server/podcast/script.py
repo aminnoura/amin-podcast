@@ -83,6 +83,8 @@ _NUMBER = re.compile(r"(?<![A-Za-z\d])(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))
 # [مکث ۲] or [pause 2]: a silence of that many seconds.
 PAUSE = re.compile(r"(\[\s*(?:مکث|pause)\s*[\d.٫]*\s*\])", re.IGNORECASE)
 MAX_PAUSE = 10.0
+# "# عنوان" on a line of its own starts a chapter. It is shown, not read aloud.
+CHAPTER = re.compile(r"\s*#+\s*([^\s#].*?)\s*$")
 
 
 def pause_seconds(tag: str) -> float:
@@ -91,9 +93,14 @@ def pause_seconds(tag: str) -> float:
 
 
 def normalize(text: str) -> str:
-    parts = PAUSE.split(text.replace("\r\n", "\n"))
-    parts[::2] = [_NUMBER.sub(_expand_number, part.translate(_CHARS)) for part in parts[::2]]
-    return re.sub(r"[ \t]+", " ", "".join(parts)).strip()
+    def line(raw: str) -> str:
+        if CHAPTER.match(raw):  # a title is shown as it was written
+            return raw.strip()
+        parts = PAUSE.split(raw)
+        parts[::2] = [_NUMBER.sub(_expand_number, part.translate(_CHARS)) for part in parts[::2]]
+        return re.sub(r"[ \t]+", " ", "".join(parts)).strip()
+
+    return "\n".join(line(raw) for raw in text.replace("\r\n", "\n").split("\n")).strip()
 
 
 @dataclass(frozen=True)
@@ -115,9 +122,10 @@ def host_key(name: str) -> str:
 @dataclass(frozen=True)
 class Line:
     voice_id: str
-    label: str  # the "name: " prefix exactly as written, or ""
+    label: str  # the "name: " prefix or the whole chapter line, exactly as written, or ""
     text: str
     speed: float = 1.0
+    chapter: str = ""
 
 
 def parse_lines(script: str, cast: Cast = DEFAULT_CAST) -> list[Line]:
@@ -125,6 +133,10 @@ def parse_lines(script: str, cast: Cast = DEFAULT_CAST) -> list[Line]:
     host = cast[DEFAULT_VOICE.aliases[0]]
     lines = []
     for raw in script.split("\n"):
+        chapter = CHAPTER.match(raw)
+        if chapter:
+            lines.append(Line(host.voice_id, raw, "", host.speed, chapter.group(1)))
+            continue
         label = ""
         match = _LABEL.match(raw)
         if match:
@@ -147,13 +159,21 @@ class Speech:
 class Pause:
     seconds: float
 
+
+@dataclass(frozen=True)
+class Chapter:
+    title: str
+
+
 _SENTENCE = re.compile(r".+?(?:[.!?؟…]+[»\")]*(?=\s)|$)")
 
 
-def items(script: str, cast: Cast = DEFAULT_CAST) -> list[Speech | Pause]:
-    """What to play, in order: sentences and placed pauses."""
-    out: list[Speech | Pause] = []
+def items(script: str, cast: Cast = DEFAULT_CAST) -> list[Speech | Pause | Chapter]:
+    """What to play, in order: sentences, placed pauses and the starts of chapters."""
+    out: list[Speech | Pause | Chapter] = []
     for number, line in enumerate(parse_lines(script, cast)):
+        if line.chapter:
+            out.append(Chapter(line.chapter))
         for part in PAUSE.split(line.text):
             if PAUSE.fullmatch(part):
                 out.append(Pause(pause_seconds(part)))
