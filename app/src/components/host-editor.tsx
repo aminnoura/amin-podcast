@@ -1,6 +1,6 @@
 import { useState } from 'react';
 
-import { Button, Field, Note, Row, Sheet } from '@/components/ui';
+import { Button, Chip, Field, Note, Row, Sheet } from '@/components/ui';
 import type { Sound, Voice } from '@/lib/api';
 import { SPEEDS, nameProblem, settingsOf, withHost, withoutHost } from '@/lib/sound';
 
@@ -22,10 +22,8 @@ export function HostEditor({ host, hosts, voices, sound, onSave, onCancel }: Pro
   const isOwn = host !== null && !voices.some((voice) => voice.id === host.id);
 
   return (
-    <Sheet onClose={onCancel}>
-      {host ? (
-        <Note>{host.label}</Note>
-      ) : (
+    <Sheet title={host ? host.label : 'New host'} keepOpen onClose={onCancel}>
+      {!host && (
         <>
           <Field
             label="Host name"
@@ -42,7 +40,7 @@ export function HostEditor({ host, hosts, voices, sound, onSave, onCancel }: Pro
       <Note>Voice</Note>
       <Row>
         {voices.map((voice) => (
-          <Button
+          <Chip
             key={voice.id}
             title={voice.label}
             label={`Voice ${voice.label}`}
@@ -54,7 +52,7 @@ export function HostEditor({ host, hosts, voices, sound, onSave, onCancel }: Pro
       <Note>Speed of this host</Note>
       <Row>
         {SPEEDS.map((speed) => (
-          <Button
+          <Chip
             key={speed}
             title={`${speed}×`}
             label={`Host speed ${speed}`}
@@ -71,7 +69,6 @@ export function HostEditor({ host, hosts, voices, sound, onSave, onCancel }: Pro
           onPress={() => onSave(withHost(voices, sound, { ...settings, name: settings.name.trim() }))}
         />
         {isOwn && <Button kind="danger" title="Remove host" onPress={() => onSave(withoutHost(sound, host.label))} />}
-        <Button title="Cancel" onPress={onCancel} />
       </Row>
       {isOwn && <Note>If you remove a host, its name is read aloud as part of the text.</Note>}
     </Sheet>

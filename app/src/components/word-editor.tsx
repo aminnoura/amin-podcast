@@ -24,53 +24,52 @@ export function WordEditor({ word, onCancel, onSave, onAddPause }: Props) {
     setLetters((old) => old.map((letter, i) => (i === selected ? { ...letter, marks: mark } : letter)));
 
   return (
-    <Sheet onClose={onCancel}>
-            <Text style={[styles.word, { color: theme.text }]}>{result}</Text>
-            <Note>Tap a letter, then the vowel that follows it. For ezafe, put e on the last letter.</Note>
-            <View style={styles.letters}>
-              {letters.map((letter, i) =>
-                letter.base === '\u200c' ? null : (
-                  <Pressable
-                    key={i}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Letter ${letter.base}`}
-                    accessibilityState={{ selected: i === selected }}
-                    onPress={() => setSelected(i)}
-                    style={[
-                      styles.letter,
-                      { backgroundColor: theme.card, borderColor: i === selected ? theme.accent : theme.border },
-                    ]}>
-                    <Text style={[styles.letterText, { color: theme.text }]}>{letter.base + letter.marks}</Text>
-                  </Pressable>
-                ),
-              )}
-            </View>
-            <Row>
-              {MARKS.map(({ mark, label, name }) => (
-                <Button
-                  key={mark}
-                  title={`ـ${mark}  ${label}`}
-                  label={`Vowel ${label}, ${name}`}
-                  selected={letters[selected]?.marks === mark}
-                  onPress={() => setMark(mark)}
-                />
-              ))}
-              <Button title="No mark" onPress={() => setMark('')} />
-            </Row>
-            <View style={styles.remember}>
-              <Switch
-                accessibilityLabel="Remember for later scripts"
-                value={remember && canRemember}
-                disabled={!canRemember}
-                onValueChange={setRemember}
-              />
-              <Text style={[styles.rememberText, { color: theme.text }]}>Remember for later scripts</Text>
-            </View>
-            <Row>
-              <Button kind="primary" title="Use this" onPress={() => onSave(result, remember && canRemember)} />
-              <Button title="Add pause after" onPress={onAddPause} />
-              <Button title="Cancel" onPress={onCancel} />
-            </Row>
+    <Sheet title="How it is read" keepOpen onClose={onCancel}>
+      <Text style={[styles.word, { color: theme.text }]}>{result}</Text>
+      <Note>Tap a letter, then the vowel that follows it. For ezafe, put e on the last letter. Sukun (ـْ) means that no vowel follows, as in کرْم.</Note>
+      <View style={styles.letters}>
+        {letters.map((letter, i) =>
+          letter.base === '\u200c' ? null : (
+            <Pressable
+              key={i}
+              accessibilityRole="button"
+              accessibilityLabel={`Letter ${letter.base}`}
+              accessibilityState={{ selected: i === selected }}
+              onPress={() => setSelected(i)}
+              style={[
+                styles.letter,
+                { backgroundColor: theme.card, borderColor: i === selected ? theme.accent : theme.border },
+              ]}>
+              <Text style={[styles.letterText, { color: theme.text }]}>{letter.base + letter.marks}</Text>
+            </Pressable>
+          ),
+        )}
+      </View>
+      <Row>
+        {MARKS.map(({ mark, label, name }) => (
+          <Button
+            key={mark}
+            title={`ـ${mark}  ${label}`}
+            label={`Vowel ${label}, ${name}`}
+            selected={letters[selected]?.marks === mark}
+            onPress={() => setMark(mark)}
+          />
+        ))}
+        <Button title="No mark" onPress={() => setMark('')} />
+      </Row>
+      <View style={styles.remember}>
+        <Switch
+          accessibilityLabel="Remember for later scripts"
+          value={remember && canRemember}
+          disabled={!canRemember}
+          onValueChange={setRemember}
+        />
+        <Text style={[styles.rememberText, { color: theme.text }]}>Remember for later scripts</Text>
+      </View>
+      <Row>
+        <Button kind="primary" title="Use this" onPress={() => onSave(result, remember && canRemember)} />
+        <Button title="Add pause after" onPress={onAddPause} />
+      </Row>
     </Sheet>
   );
 }

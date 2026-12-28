@@ -30,11 +30,11 @@ export function Versions({ api, episode, onRestore }: Props) {
   return (
     <>
       <Row>
-        <Button title="Earlier versions" busy={busy} onPress={open} />
+        <Button icon="clock" title="Earlier versions" busy={busy} onPress={open} />
       </Row>
       {error && <Note error>{error}</Note>}
       {versions && (
-        <Sheet onClose={close}>
+        <Sheet title="Earlier versions" onClose={close}>
           <Note>
             {versions.length
               ? 'Restoring puts the old text in the editor. The audio changes when you press Update audio.'
@@ -57,9 +57,6 @@ export function Versions({ api, episode, onRestore }: Props) {
               </Row>
             </Card>
           ))}
-          <Row>
-            <Button title="Close" onPress={close} />
-          </Row>
         </Sheet>
       )}
     </>

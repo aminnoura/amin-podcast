@@ -5,13 +5,21 @@ appId: com.aminnoura.podcast
 - launchApp:
     clearState: true
 - tapOn: "Settings"
+- scrollUntilVisible:
+    element: "Access code"
 - tapOn: "Server address"
 - eraseText: 60
 - inputText: ${URL}
 - tapOn: "Access code"
 - inputText: ${CODE}
 - hideKeyboard
+- scrollUntilVisible:
+    element: "Connect"
 - tapOn: "Connect"
+- extendedWaitUntil:
+    visible: "Connected."
+    timeout: 20000
+- tapOn: "Episodes"
 - extendedWaitUntil:
     visible: "New episode"
     timeout: 20000
@@ -24,8 +32,7 @@ appId: com.aminnoura.podcast
 - scrollUntilVisible:
     element: "Add pause"
 - tapOn: "Add pause"
-- scrollUntilVisible:
-    element: "Skip and generate audio"
+- tapOn: "0.3 seconds"
 - tapOn: "Skip and generate audio"
 - extendedWaitUntil:
     visible: "Play"
@@ -36,6 +43,9 @@ appId: com.aminnoura.podcast
     visible: "Pause"
     timeout: 10000
 # Edit it.
+- scrollUntilVisible:
+    element: "Edit"
+- tapOn: "Edit"
 - scrollUntilVisible:
     element: "Listen to line 1"
 - tapOn: "Listen to line 1"
@@ -48,9 +58,6 @@ appId: com.aminnoura.podcast
 - tapOn: "Line 1, host Amir. Change host"
 - tapOn: "Give to Reza"
 - assertVisible: "Line 1, host Reza. Change host"
-- scrollUntilVisible:
-    element: "Update audio"
-    direction: UP
 - tapOn: "Update audio"
 - extendedWaitUntil:
     visible: "Play"

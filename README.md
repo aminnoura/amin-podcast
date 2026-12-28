@@ -14,8 +14,36 @@ them, and [Piper](https://github.com/OHF-Voice/piper1-gpl) voices read the resul
 - Use your own host names, each with one of the voices and its own speed.
 - Add your own intro, outro and background music, and choose a calm or lively style.
 - Follow the text while listening, jump between chapters, and use the speed control, the sleep timer
-  and the lock-screen controls.
+  and the lock-screen controls. The audio goes on while you look at other screens.
 - Skip the vowel marks, to read the text exactly as written.
+
+### Without a connection
+
+1. The app opens. In a browser too, after the first visit, and it can be installed from there.
+2. The list of episodes, their scripts and chapters are kept on the device.
+3. Search finds words inside scripts, not only in titles.
+4. Favourites.
+5. Continue where you stopped, and mark episodes as played or unplayed.
+6. Filters: in progress, unplayed, favourites, downloaded.
+7. Download episodes and play them.
+8. Repeat a sentence, a chapter or the episode.
+9. Bookmarks with notes.
+10. Export the script as text, or subtitles (SRT) for a video.
+11. Choose how far the player jumps.
+12. See how much you listened.
+13. Start a script from a template, or save your own.
+14. See how long a script will be, and who speaks how much.
+15. Check a script for likely mistakes, such as an unknown host or a repeated word.
+16. Undo and redo.
+17. Keep several drafts.
+18. Make or update an episode: it waits on the device and is sent when the server can be reached.
+    If the episode was changed somewhere else in the meantime, the app asks first.
+19. New episodes can be downloaded automatically.
+20. See what the downloads take, and remove them.
+
+Adding vowel marks for review, listening to a single line and making audio need the server. A browser
+keeps files only on `https` addresses and on `localhost`. What is kept belongs to one device: drafts,
+bookmarks and favourites are not sent to the server.
 
 **Status:** the server, web app and Docker image work. The iOS and Android apps use the same code
 but are not fully tested yet.
@@ -28,7 +56,7 @@ but are not fully tested yet.
 ```
 
 A line that starts with a host's name switches voice. Other lines stay with the current host.
-`[مکث ۲]` is a two-second pause (up to ten). A line like `# عنوان` starts a chapter: it is shown in the
+`[مکث ۲]` is a two-second pause (up to ten), and `[مکث ۰٫۳]` a short one. A line like `# عنوان` starts a chapter: it is shown in the
 app and saved in the MP3, but not read aloud.
 
 ## Run the server
@@ -97,10 +125,11 @@ With the server running on an empty data folder (`DATA_DIR`), in `app`:
 
 ```sh
 node e2e/click-through.mjs http://localhost:8000 <access code>   # the web app, in Chrome
+node e2e/offline.mjs http://localhost:8000 <access code>         # the same, without a connection
 maestro test -e URL=http://127.0.0.1:8000 -e CODE=<access code> -e SHOTS=. e2e/phone.yaml
 ```
 
-The second one needs [Maestro](https://maestro.dev) and a running simulator or emulator with the
+The last one needs [Maestro](https://maestro.dev) and a running simulator or emulator with the
 app installed. On Android, run `adb reverse tcp:8000 tcp:8000` first and use a debug build.
 
 ## How vowel marks are chosen

@@ -1,13 +1,21 @@
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 
+import { online } from './device';
 import { messageOf } from './format';
 
+type Options<T> = {
+  keepGoing: (data: T) => boolean;
+  /** What this device kept, shown until the server answers. */
+  kept?: () => Promise<T | null>;
+};
+
 /** Loads on focus, then again every 1.5 s for as long as `keepGoing` says so. */
-export function usePoll<T>(load: () => Promise<T>, keepGoing: (data: T) => boolean) {
+export function usePoll<T>(load: () => Promise<T>, { keepGoing, kept }: Options<T>) {
   const [data, setData] = useState<T | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [run, setRun] = useState(0);
+  const isOnline = online.use(); // tries again when the connection is back
 
   useFocusEffect(
     useCallback(() => {
@@ -21,9 +29,10 @@ export function usePoll<T>(load: () => Promise<T>, keepGoing: (data: T) => boole
           setError(null);
           if (keepGoing(next)) timer = setTimeout(tick, 1500);
         } catch (e) {
-          if (active) setError(messageOf(e));
+          if (active) setError(e);
         }
       }
+      kept?.().then((copy) => active && copy && setData((old) => old ?? copy), () => {});
       tick();
       return () => {
         active = false;
@@ -31,7 +40,7 @@ export function usePoll<T>(load: () => Promise<T>, keepGoing: (data: T) => boole
       };
       // `run` restarts the loop on demand.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [load, keepGoing, run]),
+    }, [load, keepGoing, kept, run, isOnline]),
   );
   const reload = useCallback(async () => {
     try {
@@ -41,5 +50,5 @@ export function usePoll<T>(load: () => Promise<T>, keepGoing: (data: T) => boole
     }
     setRun((n) => n + 1);
   }, [load]);
-  return { data, error, reload };
+  return { data, error: error === null ? null : messageOf(error), problem: error, reload };
 }

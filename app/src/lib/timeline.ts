@@ -32,3 +32,11 @@ export function blocksOf({ sentences, chapters }: Timeline): Block[] {
   });
   return blocks;
 }
+
+export type Section = { start: number; end: number };
+
+/** The sentence or chapter that is being said. */
+export function sectionAt(kind: 'sentence' | 'chapter', { sentences, chapters }: Timeline, position: number, total: number): Section {
+  if (kind === 'sentence') return sentences[Math.max(0, currentIndex(sentences, position))] ?? { start: 0, end: total };
+  return { start: chapters[currentIndex(chapters, position)]?.start ?? 0, end: chapterEnd(chapters, position, total) };
+}

@@ -47,6 +47,7 @@ class EpisodeIn(ScriptIn):
     speed: float = Field(default=1.0, ge=0.5, le=2.0)
     marked: bool = False  # False: add vowel marks before speaking
     auto_marks: bool = True  # False: never add marks, also not to lines written later
+    request_id: str | None = Field(default=None, max_length=64)  # sending the same one again makes nothing new
 
 
 class TitleIn(BaseModel):
@@ -283,9 +284,11 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
 
     @api.post("/episodes", status_code=202)
     def create(body: EpisodeIn):
+        if made := store.made_by(body.request_id):
+            return made
         episode = store.create(body.title.strip(), readable(body.script, body.sound), body.speed,
                                body.marked or not body.auto_marks, body.auto_marks,
-                               with_music(body.sound).model_dump())
+                               with_music(body.sound).model_dump(), body.request_id)
         try:
             state["worker"].start_episode(episode)
         except HTTPException:

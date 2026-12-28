@@ -22,3 +22,17 @@ export function describe(episode: Episode) {
 }
 
 export const messageOf = (error: unknown) => (error instanceof Error ? error.message : 'Something went wrong.');
+
+export const size = (bytes: number) =>
+  bytes < 1_000_000 ? `${Math.max(1, Math.round(bytes / 1000))} KB` : `${(bytes / 1_000_000).toFixed(1)} MB`;
+
+/** A length in words, such as "about 3 min". */
+export function roughly(seconds: number) {
+  if (seconds < 50) return `about ${Math.max(5, Math.round(seconds / 5) * 5)} s`;
+  return `about ${Math.round(seconds / 60)} min`;
+}
+
+export function hoursAndMinutes(seconds: number) {
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+}

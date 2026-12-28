@@ -2,17 +2,18 @@ import { useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { FindReplace } from '@/components/find-replace';
-import { Button, Card, Field, Note, Row, Sheet } from '@/components/ui';
+import { PauseSheet } from '@/components/pause-sheet';
+import { Button, Card, Chip, Field, Note, Row, Sheet } from '@/components/ui';
 import { WordEditor } from '@/components/word-editor';
 import type { Api, Sound } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
 import { messageOf } from '@/lib/format';
 import { splitWords, withoutEzafe } from '@/lib/marks';
 import {
-  PAUSES, addPauseAfter, insertAt, joinLines, joinParts, parseLines, pauseTag, setHost, splitParts, type Part,
+  addPauseAfter, insertAt, joinLines, joinParts, parseLines, setHost, splitParts, type Part,
 } from '@/lib/script';
 import { hostsOf } from '@/lib/sound';
-import { useTheme } from '@/lib/theme';
+import { useScriptText, useTheme } from '@/lib/theme';
 import { usePreview } from '@/lib/use-preview';
 
 type Props = {
@@ -30,9 +31,11 @@ type Open = ({ kind: 'word' | 'pause' } & Target) | { kind: 'host'; line: number
 
 export function ScriptEditor({ api, script, original, hint, speed, sound, onChange }: Props) {
   const theme = useTheme();
+  const text = useScriptText();
   const { voices } = useAppState();
   const hosts = useMemo(() => hostsOf(voices, sound), [voices, sound]);
   const [asText, setAsText] = useState(false);
+  const [pausing, setPausing] = useState(false);
   const [finding, setFinding] = useState(false);
   const [open, setOpen] = useState<Open | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -70,8 +73,9 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
   return (
     <>
       <Row>
-        <Button title="Fix words" selected={!asText} onPress={() => setAsText(false)} />
-        <Button
+        <Chip icon="check" title="Fix words" selected={!asText} onPress={() => setAsText(false)} />
+        <Chip
+          icon="pen"
           title="Edit text"
           selected={asText}
           onPress={() => {
@@ -79,7 +83,7 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
             setAsText(true);
           }}
         />
-        <Button title="Find and replace" selected={finding} onPress={() => setFinding(!finding)} />
+        <Chip icon="search" title="Find and replace" selected={finding} onPress={() => setFinding(!finding)} />
       </Row>
       {finding && <FindReplace script={script} hosts={hosts} onChange={change} />}
       {asText ? (
@@ -89,7 +93,7 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
             persian
             multiline
             textAlignVertical="top"
-            style={styles.input}
+            style={[text, styles.input]}
             maxLength={20_000}
             value={script}
             onChangeText={onChange}
@@ -100,9 +104,18 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
           <Row>
             <Button
               title="Add pause"
-              onPress={() => onChange(insertAt(script, Math.min(cursor.current ?? script.length, script.length), pauseTag(2)))}
+              onPress={() => setPausing(true)}
             />
           </Row>
+          {pausing && (
+            <PauseSheet
+              onClose={() => setPausing(false)}
+              onPick={(tag) => {
+                setPausing(false);
+                onChange(insertAt(script, Math.min(cursor.current ?? script.length, script.length), tag));
+              }}
+            />
+          )}
         </>
       ) : (
         <>
@@ -110,7 +123,7 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
           {lines.map((line, i) => {
             if (line.chapter) {
               return (
-                <Text key={i} accessibilityRole="header" style={[styles.chapter, { color: theme.text }]}>
+                <Text key={i} accessibilityRole="header" style={[text, styles.chapter, { color: theme.text }]}>
                   {line.chapter}
                 </Text>
               );
@@ -122,7 +135,8 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
               <Card key={i}>
                 <View style={styles.head}>
                   {line.voice && (
-                    <Button
+                    <Chip
+                      icon="mic"
                       title={line.voice.label}
                       label={`Line ${i + 1}, host ${line.voice.label}. Change host`}
                       onPress={() => setOpen({ kind: 'host', line: i })}
@@ -130,14 +144,15 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
                   )}
                   {readable && line.voice && (
                     <Button
-                      title={active ? '■ Stop' : '▶ Listen'}
+                      icon={active ? 'stop' : 'play'}
+                      title={active ? 'Stop' : 'Listen'}
                       label={active ? `Stop line ${i + 1}` : `Listen to line ${i + 1}`}
                       busy={active?.loading}
                       onPress={() => (active ? preview.stop() : preview.play(i, `${line.voice!.scriptName}: ${line.text}`))}
                     />
                   )}
                 </View>
-                <Text style={[styles.script, { color: theme.text }]}>
+                <Text style={[text, { color: theme.text }]}>
                   {line.parts.map((part, j) =>
                     part.kind === 'other' ? (
                       part.text
@@ -171,28 +186,14 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
         />
       )}
       {open?.kind === 'pause' && (
-        <Sheet onClose={close}>
-          <Note>How long should the silence be?</Note>
-          <Row>
-            {PAUSES.map((seconds) => (
-              <Button
-                key={seconds}
-                title={`${seconds} s`}
-                label={`${seconds} seconds`}
-                selected={lines[open.line].parts[open.part].text === pauseTag(seconds)}
-                onPress={() => setPart(open, pauseTag(seconds))}
-              />
-            ))}
-          </Row>
+        <PauseSheet current={lines[open.line].parts[open.part].text} onPick={(tag) => setPart(open, tag)} onClose={close}>
           <Row>
             <Button kind="danger" title="Remove pause" onPress={() => setPart(open, '')} />
-            <Button title="Cancel" onPress={close} />
           </Row>
-        </Sheet>
+        </PauseSheet>
       )}
       {open?.kind === 'host' && (
-        <Sheet onClose={close}>
-          <Note>Who reads this line?</Note>
+        <Sheet title="Who reads this line?" onClose={close}>
           <Row>
             {hosts.map((voice) => (
               <Button
@@ -207,9 +208,6 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
               />
             ))}
           </Row>
-          <Row>
-            <Button title="Cancel" onPress={close} />
-          </Row>
         </Sheet>
       )}
     </>
@@ -219,6 +217,5 @@ export function ScriptEditor({ api, script, original, hint, speed, sound, onChan
 const styles = StyleSheet.create({
   input: { height: 400 },
   head: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8 },
-  chapter: { fontSize: 20, fontWeight: '700', writingDirection: 'rtl', textAlign: 'right' },
-  script: { fontSize: 20, lineHeight: 42, writingDirection: 'rtl', textAlign: 'right' },
+  chapter: { fontWeight: '700' },
 });

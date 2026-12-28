@@ -61,6 +61,19 @@ def test_episode_life(client):
     assert client.get(url + "/audio").status_code == 404
 
 
+def test_same_request_makes_one_episode(client):
+    body = {"title": "یک", "script": "سلام", "request_id": "a1"}
+    first, again = (client.post("/api/episodes", json=body, headers=CODE).json() for _ in range(2))
+    assert first["id"] == again["id"]
+    wait(client, f"/api/episodes/{first['id']}")
+    copy = client.post(f"/api/episodes/{first['id']}/duplicate", headers=CODE).json()
+    client.delete(f"/api/episodes/{first['id']}", headers=CODE)
+    assert client.post("/api/episodes", json=body, headers=CODE).json()["id"] not in (first["id"], copy["id"])
+    for _ in range(2):  # without an id, every request counts
+        client.post("/api/episodes", json={"script": "سلام"}, headers=CODE)
+    assert len(client.get("/api/episodes", headers=CODE).json()) == 4
+
+
 def test_failure_and_retry(client):
     made = client.post("/api/episodes", json={"script": "خطا", "marked": True}, headers=CODE).json()
     url = f"/api/episodes/{made['id']}"
