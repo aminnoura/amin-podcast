@@ -64,6 +64,13 @@ and about 7 GB, so it can't run in the Docker image. Servers without it don't sh
 - The LoRA is licensed CC BY-NC 4.0, so use this voice only for non-commercial episodes.
 - The recording stays in `server/models/amin_vox`, which Git and Docker ignore.
 
+### A private Piper voice (optional)
+
+A server that has the files `amin.onnx` and `amin.onnx.json` in `<data folder>/voices` also offers
+the host `امین` (Amin). It is an ordinary Piper voice, so it is fast and needs no Mac. The files are not
+part of this repository or the Docker image. Restart the server after adding or replacing them.
+Where both voices exist, the VoxCPM2 one is called `امین وکس` (Amin Vox).
+
 ## Run the app
 
 Needs Node 22 or newer. To use it in a browser, build it once and let the server host it:

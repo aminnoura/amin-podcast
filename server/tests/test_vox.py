@@ -98,5 +98,5 @@ def test_no_marks_are_added_to_amins_lines():
 def test_only_offered_where_it_is_installed(monkeypatch, tmp_path):
     voice = next(v for v in VOICES if v.id == VOX_ID)
     monkeypatch.setattr("podcast.voices.MODELS_DIR", tmp_path)
-    assert not voice.available and all(v.available for v in VOICES if v is not voice)
+    assert not voice.available and all(v.available for v in VOICES if not v.is_vox and not v.is_private)
     assert AMIN.cast()["امین"] == Host(VOX_ID)  # an old episode can still be opened

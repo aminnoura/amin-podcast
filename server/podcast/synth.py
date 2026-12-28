@@ -23,6 +23,7 @@ CACHE_BYTES = 1_000_000_000
 # How much the voice varies, how much its rhythm varies, and how much slower it is.
 STYLES = {"calm": (0.5, 0.333, 1.0), "lively": (0.667, 0.8, 1.05)}
 _MODELS = {v.id: v.path for v in VOICES if not v.is_vox}
+_PRIVATE = {v.id for v in VOICES if v.is_private}
 _VOX = {v.id: v for v in VOICES if v.is_vox}
 _loaded: dict[str, PiperVoice] = {}
 # Held for one sentence at a time, so a preview can slip in while an episode is being made.
@@ -82,6 +83,12 @@ def _voice(voice_id: str) -> PiperVoice:
     return _loaded[voice_id]
 
 
+def _model_key(voice_id: str) -> str:
+    """Names the model in the cache. A private model can be replaced, so its date counts too."""
+    path = _MODELS[voice_id]
+    return f"{path.name}:{path.stat().st_mtime_ns}" if voice_id in _PRIVATE else path.name
+
+
 def _synthesize(voice: PiperVoice, phonemes: list[str], config: SynthesisConfig) -> np.ndarray:
     audio = voice.phoneme_ids_to_audio(voice.phonemes_to_ids(phonemes), config)
     peak = max(float(np.max(np.abs(audio), initial=0.0)), 1e-8)
@@ -103,7 +110,7 @@ def say(voice_id: str, text: str, speed: float, cache: Cache | None = None, styl
                                  noise_scale=noise, noise_w_scale=rhythm)
         parts = []
         for phonemes in groups:
-            settings = [_MODELS[voice_id].name, phonemes, config.length_scale, noise, rhythm]
+            settings = [_model_key(voice_id), phonemes, config.length_scale, noise, rhythm]
             key = hashlib.sha256(json.dumps(settings).encode()).hexdigest()
             samples = cache.get(key) if cache else None
             if samples is None:
