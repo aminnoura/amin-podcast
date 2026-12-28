@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { HostEditor } from '@/components/host-editor';
 import { MusicPicker } from '@/components/music-picker';
-import { Button, Card, Note, Row } from '@/components/ui';
+import { Button, Card, Chip, Note, Row } from '@/components/ui';
 import type { Api, Sound, Track, Voice, Volume } from '@/lib/api';
 import { useAppState } from '@/lib/app-state';
 import { messageOf } from '@/lib/format';
@@ -59,14 +59,14 @@ export function SoundSettings({ api, sound, speed, onChange }: Props) {
   return (
     <>
       <Row>
-        <Button title="Sound, hosts and music" selected={open} onPress={toggle} />
+        <Button icon="sound" title="Sound, hosts and music" selected={open} onPress={toggle} />
       </Row>
       {open && (
         <Card>
           <Note>Speed</Note>
           <Row>
             {SPEEDS.map((value) => (
-              <Button
+              <Chip
                 key={value}
                 title={`${value}×`}
                 label={`Speed ${value}`}
@@ -77,25 +77,24 @@ export function SoundSettings({ api, sound, speed, onChange }: Props) {
           </Row>
           <Note>Speaking style</Note>
           <Row>
-            <Button title="Calm" selected={sound.style === 'calm'} onPress={() => setSound({ style: 'calm' })} />
-            <Button title="Lively" selected={sound.style === 'lively'} onPress={() => setSound({ style: 'lively' })} />
+            <Chip title="Calm" selected={sound.style === 'calm'} onPress={() => setSound({ style: 'calm' })} />
+            <Chip title="Lively" selected={sound.style === 'lively'} onPress={() => setSound({ style: 'lively' })} />
           </Row>
           <Note>Hosts. Tap one to change its voice or speed.</Note>
           <Row>
             {hosts.map((host) => (
-              <Button key={host.id} title={describeHost(host)} label={`Host ${host.label}`} onPress={() => setEditing(host)} />
+              <Chip key={host.id} title={describeHost(host)} label={`Host ${host.label}`} onPress={() => setEditing(host)} />
             ))}
-            <Button title="Add a host" disabled={!voices.length || sound.hosts.length >= MAX_HOSTS} onPress={() => setEditing('new')} />
+            <Button icon="plus" title="Add a host" disabled={!voices.length || sound.hosts.length >= MAX_HOSTS} onPress={() => setEditing('new')} />
           </Row>
           <Note>Music. Upload only music you have the right to use.</Note>
           <Row>
             {SLOTS.map(({ slot, label }) => (
-              <Button
+              <Chip
                 key={slot}
                 title={`${label}: ${nameOf(sound[slot])}`}
                 label={`${label} music`}
-                disabled={tracks === null}
-                onPress={() => setChoosing(slot)}
+                onPress={() => tracks && setChoosing(slot)}
               />
             ))}
           </Row>
@@ -104,7 +103,7 @@ export function SoundSettings({ api, sound, speed, onChange }: Props) {
               <Note>Background volume</Note>
               <Row>
                 {VOLUMES.map(({ volume, label }) => (
-                  <Button
+                  <Chip
                     key={volume}
                     title={label}
                     label={`Background volume ${label}`}

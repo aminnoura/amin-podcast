@@ -1,86 +1,80 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, use, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Platform } from 'react-native';
+import { AppState as Phone, Platform } from 'react-native';
 
-import { ApiError, createApi, type Api, type Connection, type Sound, type Voice } from './api';
-import { DEFAULT_SOUND } from './sound';
+import { ApiError, createApi, type Api, type Connection, type Voice } from './api';
+import { connection as saved, loadDevice, online, outbox, voicesSeen } from './device';
+import { refreshLibrary, sendWaiting } from './library';
 
-export type Draft = { title: string; script: string; speed: number; sound: Sound };
-
-const EMPTY_DRAFT: Draft = { title: '', script: '', speed: 1, sound: DEFAULT_SOUND };
-const DEFAULT_URL =
-  process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : '');
+const DEFAULT: Connection = {
+  url: process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'web' && typeof window !== 'undefined' ? window.location.origin : ''),
+  code: '',
+};
+const RETRY = 10_000;
 
 type AppState = {
   api: Api;
-  /** Empty until the server has answered. */
+  /** Empty until the server has answered once. */
   voices: Voice[];
   connection: Connection;
+  connected: boolean;
   setConnection: (connection: Connection) => void;
-  draft: Draft;
-  setDraft: (change: Partial<Draft>) => void;
-  /** Hosts, music and speed stay for the next episode. */
-  clearDraft: () => void;
 };
 
 const Context = createContext<AppState | null>(null);
 
-function save(key: string, value: unknown) {
-  AsyncStorage.setItem(key, JSON.stringify(value)).catch(() => {});
-}
-
 export function AppStateProvider({ children }: { children: ReactNode }) {
-  const [connection, setConnectionState] = useState<Connection>({ url: DEFAULT_URL, code: '' });
-  const [draft, setDraftState] = useState<Draft>(EMPTY_DRAFT);
   const [ready, setReady] = useState(false);
+  const connection = saved.use() ?? DEFAULT;
+  const voices = voicesSeen.use();
+  const isOnline = online.use();
+  const waiting = outbox.use().some((item) => !item.error);
+  const connected = Boolean(connection.url && connection.code);
+  const { url, code } = connection;
+  const api = useMemo(() => createApi({ url, code }, online.set), [url, code]);
 
   useEffect(() => {
-    AsyncStorage.multiGet(['connection', 'draft'])
-      .then(([[, storedConnection], [, storedDraft]]) => {
-        if (storedConnection) setConnectionState(JSON.parse(storedConnection));
-        if (storedDraft) setDraftState({ ...EMPTY_DRAFT, ...JSON.parse(storedDraft) });
-      })
-      .catch(() => {})
-      .finally(() => setReady(true));
+    loadDevice().finally(() => setReady(true));
   }, []);
 
+  // At the start and each time the server can be reached again.
   useEffect(() => {
-    if (!ready) return;
-    const timer = setTimeout(() => save('draft', draft), 400);
-    return () => clearTimeout(timer);
-  }, [draft, ready]);
+    if (!ready || !connected || !isOnline) return;
+    api.voices().then(voicesSeen.set).catch(() => {});
+    sendWaiting(api).then(() => refreshLibrary(api)).catch(() => {});
+  }, [api, connected, isOnline, ready]);
 
-  const setConnection = useCallback((next: Connection) => {
-    setConnectionState(next);
-    save('connection', next);
-  }, []);
-  const setDraft = useCallback((change: Partial<Draft>) => setDraftState((old) => ({ ...old, ...change })), []);
-  const clearDraft = useCallback(() => setDraftState((old) => ({ ...old, title: '', script: '' })), []);
-  const api = useMemo(() => createApi(connection), [connection]);
-
-  const [voices, setVoices] = useState<Voice[]>([]);
+  // Looks for the server while it is out of reach, and sends work the server was too busy for.
   useEffect(() => {
-    if (!ready || !connection.code) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    const load = () =>
-      api.voices().then(
-        (found) => active && setVoices(found),
-        (e) => {
-          // A wrong address or code needs the user; anything else may pass.
-          if (active && !(e instanceof ApiError && e.status === 401)) timer = setTimeout(load, 5000);
-        },
-      );
-    load();
-    return () => {
-      active = false;
-      clearTimeout(timer);
+    if (!ready || !connected) return;
+    const look = () => {
+      if (!online.get()) api.health().catch(() => {});
+      else if (waiting) sendWaiting(api).then(() => refreshLibrary(api)).catch(() => {});
     };
-  }, [api, connection.code, ready]);
+    const timer = isOnline && !waiting ? null : setInterval(look, RETRY);
+    const phone = Phone.addEventListener('change', (state) => state === 'active' && look());
+    return () => {
+      if (timer) clearInterval(timer);
+      phone.remove();
+    };
+  }, [api, connected, isOnline, ready, waiting]);
 
+  useEffect(() => {
+    if (Platform.OS !== 'web') return;
+    const lost = () => online.set(false);
+    const back = () => api.health().catch(() => {});
+    window.addEventListener('offline', lost);
+    window.addEventListener('online', back);
+    if (!navigator.onLine) lost();
+    return () => {
+      window.removeEventListener('offline', lost);
+      window.removeEventListener('online', back);
+    };
+  }, [api]);
+
+  const setConnection = useCallback((next: Connection) => saved.set(next), []);
   const value = useMemo(
-    () => ({ api, voices, connection, setConnection, draft, setDraft, clearDraft }),
-    [api, voices, connection, setConnection, draft, setDraft, clearDraft],
+    () => ({ api, voices, connection, connected, setConnection }),
+    [api, voices, connection, connected, setConnection],
   );
   return ready ? <Context value={value}>{children}</Context> : null;
 }
@@ -90,3 +84,5 @@ export function useAppState() {
   if (!state) throw new Error('AppStateProvider is missing');
   return state;
 }
+
+export const isWrongCode = (error: unknown) => error instanceof ApiError && error.status === 401;

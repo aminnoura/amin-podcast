@@ -81,14 +81,14 @@ _NUMBER = re.compile(r"(?<![A-Za-z\d])(\d{1,3}(?:[,٬]\d{3})+|\d+)(?:[.٫](\d+))
 
 
 # [مکث ۲] or [pause 2]: a silence of that many seconds.
-PAUSE = re.compile(r"(\[\s*(?:مکث|pause)\s*[\d.٫]*\s*\])", re.IGNORECASE)
+PAUSE = re.compile(r"(\[\s*(?:مکث|pause)\s*[\d.٫/]*\s*\])", re.IGNORECASE)
 MAX_PAUSE = 10.0
 # "# عنوان" on a line of its own starts a chapter. It is shown, not read aloud.
 CHAPTER = re.compile(r"\s*#+\s*([^\s#].*?)\s*$")
 
 
 def pause_seconds(tag: str) -> float:
-    number = re.search(r"\d+(?:\.\d+)?", tag.translate(_CHARS).replace("٫", "."))
+    number = re.search(r"\d*\.?\d+", tag.translate(_CHARS).replace("٫", ".").replace("/", "."))
     return min(float(number.group()), MAX_PAUSE) if number else 1.0
 
 

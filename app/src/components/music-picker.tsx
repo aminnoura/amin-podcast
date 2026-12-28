@@ -43,7 +43,7 @@ export function MusicPicker({ api, tracks, selected, onTracks, onSelect, onCance
     );
 
   return (
-    <Sheet onClose={onCancel}>
+    <Sheet title="Music" onClose={onCancel}>
       <Row>
         <Button title="No music" selected={selected === null} onPress={() => onSelect(null)} />
         <Button title="Upload music" busy={busy} onPress={upload} />
@@ -66,9 +66,6 @@ export function MusicPicker({ api, tracks, selected, onTracks, onSelect, onCance
         </Card>
       ))}
       {error && <Note error>{error}</Note>}
-      <Row>
-        <Button title="Cancel" onPress={onCancel} />
-      </Row>
     </Sheet>
   );
 }

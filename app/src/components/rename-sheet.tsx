@@ -21,12 +21,11 @@ export function RenameSheet({ title, onSave, onCancel }: Props) {
     }
   };
   return (
-    <Sheet onClose={onCancel}>
+    <Sheet title="Rename" keepOpen onClose={onCancel}>
       <Field label="New title" value={text} maxLength={200} onChangeText={setText} />
       {error && <Note error>{error}</Note>}
       <Row>
         <Button kind="primary" title="Save title" busy={busy} disabled={!text.trim()} onPress={save} />
-        <Button title="Cancel" disabled={busy} onPress={onCancel} />
       </Row>
     </Sheet>
   );

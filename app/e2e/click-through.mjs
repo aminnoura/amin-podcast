@@ -11,18 +11,36 @@ const problems = [];
 page.on('pageerror', (e) => problems.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && problems.push(m.text()));
 
-const button = (name) => page.getByRole('button', { name, exact: true }).last();
-const script = () => page.getByLabel('Script').last();
+// Tabs in the background are still in the page, but inert.
+const active = page.locator('xpath=//*[not(ancestor-or-self::*[@inert])]');
+const button = (name) => page.getByRole('button', { name, exact: true }).and(active).last();
+const tab = (name) => page.getByRole('tab', { name }).and(active).last();
+/** Opens a main tab, and waits until the one before can't be used any more. */
+async function go(name) {
+  await tab(name).click();
+  await page.getByRole('heading', { name, exact: true }).and(active).waitFor();
+  const others = page.getByRole('heading', { name: /^(Episodes|Drafts|Settings)$/ }).and(active);
+  while ((await others.count()) > 1) await page.waitForTimeout(20);
+}
+const script = () => page.getByLabel('Script', { exact: true }).and(active).last();
 const shot = (name) => shots && page.screenshot({ path: `${shots}/${name}.png`, fullPage: true });
 const expect = (ok, what) => {
   if (!ok) throw new Error(what);
 };
+/** The audio is loaded only when it is played, so this waits for the finished episode itself. */
+const remade = (revision) =>
+  page.waitForResponse(async (r) => {
+    if (!/\/api\/episodes\/[0-9a-f]{32}$/.test(r.url()) || r.request().method() !== 'GET') return false;
+    const episode = await r.json();
+    return episode.revision === revision && episode.status === 'done';
+  }, { timeout: 60_000 });
 async function step(name, action) {
   try {
     await action();
     console.log('ok  ', name);
   } catch (e) {
     console.log('FAIL', name, String(e).split('\n')[0]);
+    if (problems.length) console.log('Browser errors:', problems);
     await shot('fail');
     await browser.close();
     process.exit(1);
@@ -38,6 +56,12 @@ async function listen(line) {
   await button(`Stop line ${line}`).waitFor();
   await button(`Listen to line ${line}`).waitFor(); // it ends by itself
   return request.postDataJSON().script;
+}
+
+async function remove() {
+  await button('More options').click();
+  page.once('dialog', (d) => d.accept());
+  await button('Delete').click();
 }
 
 /** A short WAV file, to stand in for music. */
@@ -69,12 +93,15 @@ await page.addInitScript(() => {
 });
 await page.goto(url);
 await step('connect', async () => {
-  await button('Settings').click();
+  await go('Settings');
   await page.getByLabel('Access code').fill(code);
   await button('Connect').click();
+  await page.getByText('Connected.').waitFor();
+  await go('Episodes');
   await button('New episode').click();
 });
 await step('import a file', async () => {
+  await button('Script options').click();
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), button('Import a file').click()]);
   await chooser.setFiles({ name: 'قسمت.txt', mimeType: 'text/plain', buffer: Buffer.from('رضا: سلام\r\nامیر: خوبی') });
   await page.waitForFunction(() => [...document.querySelectorAll('textarea')].some((t) => t.value === 'رضا: سلام\nامیر: خوبی'));
@@ -89,7 +116,8 @@ await step('write, with a pause at the cursor', async () => {
   await script().press('ArrowUp'); // the first line's start
   for (let i = 0; i < 8; i += 1) await script().press('ArrowLeft'); // forward in Persian
   await button('Add pause').click();
-  expect((await script().inputValue()).startsWith('رضا: این [مکث ۲] کتاب'), await script().inputValue());
+  await button('0.3 seconds').click();
+  expect((await script().inputValue()).startsWith('رضا: این [مکث ۰٫۳] کتاب'), await script().inputValue());
   await shot('new');
   await button('Add vowel marks').click();
 });
@@ -103,8 +131,10 @@ await step('generate and play', async () => {
   await button('Play').waitFor({ timeout: 60_000 });
   await button('Play').click();
   await button('Pause').waitFor();
+  await shot('episode');
 });
 await step('listening to a line pauses the episode', async () => {
+  await tab('Edit').click();
   await listen(2);
   await button('Play').waitFor();
 });
@@ -117,6 +147,16 @@ await step('fix a word, hear it, undo', async () => {
   expect((await listen(2)).includes('گِلِ'), 'the fixed word is spoken');
   await button('Undo changes').click();
   await button('گلِ').waitFor();
+});
+await step('sukun: no vowel after a letter', async () => {
+  await button('خرید').click();
+  await button('Letter خ').click();
+  await button('Vowel none, sukun').click();
+  await shot('word');
+  await button('Use this').click();
+  await button('خْرید').waitFor();
+  expect((await listen(2)).includes('خْرید'), 'the sukun is sent to the voice');
+  await button('Undo changes').click();
 });
 await step('pause after a word, change it, remove it', async () => {
   await button('خرید').click();
@@ -157,19 +197,21 @@ await step('update the audio', async () => {
   await button('خانهٔ').waitFor();
 });
 await step('new audio is requested', async () => {
-  await Promise.all([page.waitForRequest((r) => r.url().includes('/audio?v=1')), page.reload()]);
-  await button('Play').click();
+  await page.reload();
+  await Promise.all([page.waitForRequest((r) => r.url().includes('/audio?v=1')), button('Play').click()]);
   await button('Pause').waitFor();
+  await tab('Edit').click();
 });
 await step('restore an earlier version', async () => {
   await button('Earlier versions').click();
   await shot('versions');
   await button('Restore').click();
   await button('گلِ').waitFor();
+  const done = remade(2);
   await button('Update audio').click();
-  await page.waitForRequest((r) => r.url().includes('/audio?v=2'), { timeout: 60_000 });
+  await done;
   await button('گلِ').waitFor();
-  await shot('episode');
+  await shot('edit');
 });
 await step('sound: style, own host, music', async () => {
   await button('Undo changes').waitFor({ state: 'detached' });
@@ -194,19 +236,21 @@ await step('sound: style, own host, music', async () => {
   await button('Line 1, host Reza. Change host').click();
   await button('Give to سارا').click();
   expect((await listen(1)).startsWith('سارا: '), 'the own host is previewed');
+  const done = remade(3);
   const [request] = await Promise.all([page.waitForRequest((r) => r.method() === 'PUT'), button('Update audio').click()]);
   const { sound } = request.postDataJSON();
   expect(sound.style === 'lively' && sound.hosts[0].voice === 'ganji' && sound.intro && sound.background, JSON.stringify(sound));
-  await page.waitForRequest((r) => r.url().includes('/audio?v=3'), { timeout: 60_000 });
+  await done;
   await button('Line 1, host سارا. Change host').waitFor();
 });
 await step('chapters and following the text', async () => {
   await button('Edit text').click();
   await script().fill(`# آغاز\n${await script().inputValue()}\n# پایان ۲\nرضا: تمام شد.`);
+  const done = remade(4);
   await button('Update audio').click();
-  await page.waitForRequest((r) => r.url().includes('/audio?v=4'), { timeout: 60_000 });
+  await done;
   await button('Fix words').click();
-  await button('Follow the text').click();
+  await tab('Text').click();
   const last = page.getByRole('button', { name: /^تمام شد/ }).first();
   await last.click();
   await page.locator('[aria-selected="true"]', { hasText: 'تمام شد' }).first().waitFor();
@@ -221,10 +265,10 @@ await step('playback speed and sleep at the end of a chapter', async () => {
   await button('Chapters').click();
   await button('Chapter پایان ۲').click();
   await button('Back 15 seconds').click();
-  await button('Sleep timer, Off').click();
-  await button('End of chapter').click();
   await button('Play').click();
   await button('Pause').waitFor();
+  await button('Sleep timer, Off').click();
+  await button('End of chapter').click();
   const heard = await page.evaluate(() => [window.lastPlayed.playbackRate, window.lastPlayed.preservesPitch]);
   expect(heard[0] === 2 && heard[1], `speed and pitch: ${heard}`);
   await button('Play').waitFor({ timeout: 40_000 });
@@ -239,25 +283,28 @@ await step('continue after a reload', async () => {
   await button('Playback speed 2').waitFor();
 });
 await step('rename, duplicate, search and sort', async () => {
+  await button('More options').click();
   await button('Rename').click();
   await page.getByLabel('New title').fill('قسمت دوم');
   await button('Save title').click();
   await page.getByRole('heading', { name: 'قسمت دوم', exact: true }).waitFor();
+  await button('More options').click();
   await button('Duplicate').click();
   await page.getByRole('heading', { name: 'قسمت دوم (copy)' }).waitFor();
   await page.goto(url);
-  await page.getByLabel('Search titles').fill('COPY');
-  await page.getByText('قسمت دوم', { exact: true }).waitFor({ state: 'detached' });
+  await shot('library');
+  const search = page.getByLabel('Search titles and scripts');
+  await search.fill('COPY');
+  await button('قسمت دوم').waitFor({ state: 'detached' });
+  await button('Sort: Newest').click();
   await button('Sort by Title').click();
-  await page.getByText('قسمت دوم (copy)').click();
-  page.once('dialog', (d) => d.accept());
-  await button('Delete').click();
-  await page.getByLabel('Search titles').fill('');
-  await page.getByText('قسمت دوم', { exact: true }).click();
+  await button('قسمت دوم (copy)').click();
+  await remove();
+  await search.fill('');
+  await button('قسمت دوم').click();
 });
 await step('delete', async () => {
-  page.once('dialog', (d) => d.accept());
-  await button('Delete').click();
+  await remove();
   await page.getByText('No episodes yet').waitFor();
 });
 await step('skip marks', async () => {
@@ -265,9 +312,9 @@ await step('skip marks', async () => {
   await script().fill('کتاب من خوب است');
   await button('Skip and generate audio').click();
   await button('Play').waitFor({ timeout: 60_000 });
+  await tab('Edit').click();
   await button('کتاب').waitFor();
-  page.once('dialog', (d) => d.accept());
-  await button('Delete').click();
+  await remove();
   await page.getByText('No episodes yet').waitFor();
 });
 await browser.close();

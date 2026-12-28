@@ -40,10 +40,11 @@ class Store:
         return self.episodes / f"{episode_id}.mp3"
 
     def create(self, title: str, script: str, speed: float, marked: bool, auto_marks: bool = True,
-               sound: dict | None = None) -> dict:
+               sound: dict | None = None, request_id: str | None = None) -> dict:
         episode = {"id": uuid.uuid4().hex, "title": title, "script": script, "speed": speed, "marked": marked,
                    "status": "queued", "progress": 0.0, "duration": None, "error": None, "created": time.time(),
-                   "revision": 0, "to_mark": None, "auto_marks": auto_marks, "sound": sound or {}}
+                   "revision": 0, "to_mark": None, "auto_marks": auto_marks, "sound": sound or {},
+                   "request_id": request_id}
         with self._lock:
             self._write(self._path(episode["id"]), episode)
         return episode
@@ -65,6 +66,9 @@ class Store:
         with self._lock:
             found = [json.loads(p.read_text(encoding="utf-8")) for p in self.episodes.glob("*.json")]
         return sorted(found, key=lambda e: e["created"], reverse=True)
+
+    def made_by(self, request_id: str | None) -> dict | None:
+        return next((e for e in self.list() if e.get("request_id") == request_id), None) if request_id else None
 
     def delete(self, episode_id: str) -> bool:
         with self._lock:
@@ -94,7 +98,7 @@ class Store:
             episode = self.get(episode_id)
             if not episode:
                 return None
-            copy = episode | {"id": uuid.uuid4().hex, "title": title, "created": time.time(), "revision": 0}
+            copy = episode | {"id": uuid.uuid4().hex, "title": title, "created": time.time(), "revision": 0, "request_id": None}
             for file in (self.audio, self.timeline):
                 if file(episode_id).exists():
                     shutil.copyfile(file(episode_id), file(copy["id"]))

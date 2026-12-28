@@ -45,7 +45,10 @@ export class ApiError extends Error {
   }
 }
 
-export function createApi({ url, code }: Connection) {
+/** No answer from the server itself: no connection, a wrong address, or a proxy that can't reach it. */
+export const isUnreachable = (error: unknown) => error instanceof ApiError && [0, 502, 503, 504].includes(error.status);
+
+export function createApi({ url, code }: Connection, onReach: (reached: boolean) => void = () => {}) {
   const base = `${url.trim().replace(/\/+$/, '')}/api`;
 
   async function call<T>(path: string, method = 'GET', body?: unknown, seconds = 20): Promise<T> {
@@ -65,22 +68,35 @@ export function createApi({ url, code }: Connection) {
         body: isFile ? body : body ? JSON.stringify(body) : undefined,
       });
     } catch {
+      onReach(false);
       throw new ApiError("Can't reach the server. Check the address in Settings.", 0);
     } finally {
       clearTimeout(timer);
     }
+    if ([502, 503, 504].includes(response.status)) {
+      onReach(false);
+      throw new ApiError('The server is not available right now. Try again in a minute.', response.status);
+    }
     if (response.status === 401) throw new ApiError('The access code is wrong. Check it in Settings.', 401);
-    if (response.status === 204) return undefined as T;
+    if (response.status === 204) {
+      onReach(true);
+      return undefined as T;
+    }
     const data = await response.json().catch(() => null);
     if (!response.ok) {
       const detail = data?.detail;
       throw new ApiError(typeof detail === 'string' ? detail : `The server returned an error (${response.status}).`, response.status);
     }
-    if (data === null) throw new ApiError("That address isn't a podcast server.", 0);
+    if (data === null) {
+      onReach(false);
+      throw new ApiError("That address isn't a podcast server.", 0);
+    }
+    onReach(true);
     return data as T;
   }
 
   return {
+    health: () => call<{ ok: boolean }>('/health', 'GET', undefined, 8),
     voices: () => call<Voice[]>('/voices'),
     startMarking: (script: string, sound: Sound) => call<MarkingJob>('/diacritize', 'POST', { script, sound }),
     marking: (id: string) => call<MarkingJob>(`/diacritize/${id}`),
@@ -92,8 +108,18 @@ export function createApi({ url, code }: Connection) {
     rename: (id: string, title: string) => call<FullEpisode>(`/episodes/${id}`, 'PATCH', { title }),
     duplicate: (id: string) => call<FullEpisode>(`/episodes/${id}/duplicate`, 'POST'),
     episode: (id: string) => call<FullEpisode>(`/episodes/${id}`),
-    createEpisode: (episode: { title: string; script: string; speed: number; sound: Sound }, autoMarks = true) =>
-      call<FullEpisode>('/episodes', 'POST', { ...episode, marked: true, auto_marks: autoMarks }),
+    /**
+     * `marks`: they are already in the script, the server must add them, or there should be none.
+     * The same `requestId` never makes a second episode.
+     */
+    createEpisode: (
+      { title, script, speed, sound }: { title: string; script: string; speed: number; sound: Sound },
+      marks: 'done' | 'server' | 'none' = 'done',
+      requestId?: string,
+    ) =>
+      call<FullEpisode>('/episodes', 'POST', {
+        title, script, speed, sound, marked: marks !== 'server', auto_marks: marks !== 'none', request_id: requestId ?? null,
+      }),
     updateEpisode: (id: string, changes: { script: string; speed: number; sound: Sound }) =>
       call<FullEpisode>(`/episodes/${id}`, 'PUT', changes),
     music: () => call<Track[]>('/music'),

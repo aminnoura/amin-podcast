@@ -110,6 +110,11 @@ def test_pauses():
     assert normalize("سال ۵ [مکث ۲]") == "سال پنج [مکث ۲]"
 
 
+def test_short_pauses():
+    for tag in ("[مکث ۰٫۳]", "[مکث ۰/۳]", "[مکث 0.3]", "[pause .3]"):
+        assert [p.seconds for p in items(f"سلام {tag} خوبی؟") if isinstance(p, Pause)] == [0.3], tag
+
+
 def test_pauses_survive_marking():
     assert mark("خانه بزرگ [مکث ۲] خانه بزرگ") == "خانهٔ بزرگ [مکث ۲] خانهٔ بزرگ"
 

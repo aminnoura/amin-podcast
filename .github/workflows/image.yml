@@ -40,6 +40,7 @@ jobs:
           npm ci --prefix app --no-audit --no-fund --ignore-scripts
           curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/api/health
           node app/e2e/click-through.mjs http://127.0.0.1:8000/ smoke-test /tmp/shots
+          node app/e2e/offline.mjs http://127.0.0.1:8000/ smoke-test /tmp/shots
       - name: Speed and memory
         if: ${{ !cancelled() }}
         run: python3 -u server/tests/smoke.py podcast

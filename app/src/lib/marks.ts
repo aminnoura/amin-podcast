@@ -2,6 +2,7 @@ export const MARKS = [
   { mark: '\u064e', label: 'a', name: 'fatha' },
   { mark: '\u0650', label: 'e', name: 'kasra' },
   { mark: '\u064f', label: 'o', name: 'damma' },
+  { mark: '\u0652', label: 'none', name: 'sukun' },
 ] as const;
 
 const ANY_MARK = /[\u064b-\u0652\u0654\u0670]/;
