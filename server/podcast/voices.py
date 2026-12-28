@@ -1,4 +1,5 @@
 """The hosts a script can use. To add a voice, add an entry and its model files."""
+import hashlib
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +43,30 @@ def installed(model: Path) -> bool:
     return model.is_file() and Path(f"{model}.json").is_file()
 
 
+def join_parts(model: Path) -> None:
+    """Hosts that limit the size of an upload get the model in pieces: amin.onnx.part00, .part01 and so on.
+
+    amin.onnx.sha256 holds the checksum of the whole. Nothing changes until every piece is there.
+    """
+    parts, checksum = sorted(model.parent.glob(f"{model.name}.part*")), Path(f"{model}.sha256")
+    if not parts or not checksum.is_file():
+        return
+    whole = Path(f"{model}.joining")
+    digest = hashlib.sha256()
+    with whole.open("wb") as out:
+        for part in parts:
+            data = part.read_bytes()
+            digest.update(data)
+            out.write(data)
+    if digest.hexdigest() != checksum.read_text().split()[0]:
+        whole.unlink()
+        return
+    whole.replace(model)
+    for done in (*parts, checksum):
+        done.unlink()
+
+
+join_parts(AMIN_MODEL)
 # Two voices can be Amin. The name belongs to the fast one where it is installed.
 _AMIN = ("Amin", "امین", ("امین", "amin"))
 _AMIN_VOX = ("Amin Vox", "امین وکس", ("امین وکس", "amin vox"))

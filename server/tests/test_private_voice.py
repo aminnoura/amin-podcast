@@ -1,4 +1,5 @@
 """Amin's Piper voice is only offered where its private files are."""
+import hashlib
 import json
 import os
 import subprocess
@@ -8,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from podcast import synth
+from podcast.voices import join_parts
 
 SHOW = """
 import json
@@ -61,3 +63,20 @@ def test_a_new_model_is_not_mixed_with_old_sentences(tmp_path, monkeypatch):
     os.utime(model, (1, 1))
     assert synth._model_key("amin") != old
     assert synth._model_key("amir") == "fa_IR-amir-medium.onnx"  # their saved sentences stay valid
+
+
+def test_pieces_are_joined_only_when_complete(tmp_path):
+    model, whole = tmp_path / "amin.onnx", bytes(range(256)) * 10
+    model.write_bytes(b"old")
+    for i in range(11):
+        (tmp_path / f"amin.onnx.part{i:02}").write_bytes(whole[i * 250 : (i + 1) * 250])
+    last = tmp_path / "amin.onnx.part10"
+    end = last.read_bytes()
+    last.unlink()
+    join_parts(model)  # no checksum yet
+    (tmp_path / "amin.onnx.sha256").write_text(hashlib.sha256(whole).hexdigest())
+    join_parts(model)
+    assert model.read_bytes() == b"old" and (tmp_path / "amin.onnx.part00").exists()
+    last.write_bytes(end)
+    join_parts(model)
+    assert model.read_bytes() == whole and [p.name for p in tmp_path.iterdir()] == ["amin.onnx"]

@@ -69,6 +69,8 @@ and about 7 GB, so it can't run in the Docker image. Servers without it don't sh
 A server that has the files `amin.onnx` and `amin.onnx.json` in `<data folder>/voices` also offers
 the host `امین` (Amin). It is an ordinary Piper voice, so it is fast and needs no Mac. The files are not
 part of this repository or the Docker image. Restart the server after adding or replacing them.
+If uploads are limited in size, upload `amin.onnx` in pieces (`split -b 7m -d amin.onnx amin.onnx.part`)
+together with `amin.onnx.sha256`, its checksum. The server joins them when it starts.
 Where both voices exist, the VoxCPM2 one is called `امین وکس` (Amin Vox).
 
 ## Run the app
