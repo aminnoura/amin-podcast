@@ -1,3 +1,4 @@
+import hashlib
 import json
 import time
 
@@ -6,6 +7,7 @@ from fastapi.testclient import TestClient
 
 from podcast import main
 from podcast.store import Store
+from podcast.voices import join_parts
 
 CODE = {"X-Access-Code": "secret"}
 
@@ -39,6 +41,7 @@ def wait(client, url):
 @pytest.mark.parametrize("method,url", [
     ("get", "/api/voices"), ("get", "/api/episodes"), ("post", "/api/episodes"), ("post", "/api/diacritize"),
     ("get", "/api/dictionary"), ("put", "/api/dictionary"), ("delete", "/api/episodes/x"),
+    ("put", "/api/voices/amin/amin.onnx.part00"),
 ])
 def test_access_code_required(client, method, url):
     assert getattr(client, method)(url).status_code == 401
@@ -268,3 +271,17 @@ def test_timeline(client, tmp_path):
     path.write_text('[{"line": 0, "text": "سلام", "start": 0, "end": 1}]', encoding="utf-8")
     assert len(client.get(url + "/timeline", headers=CODE).json()["sentences"]) == 1
     assert client.get(url + "/timeline").status_code == 401
+
+
+def test_private_voice_is_installed_once(client, tmp_path, monkeypatch):
+    model = tmp_path / "private" / "amin.onnx"
+    monkeypatch.setattr("podcast.voices.AMIN_MODEL", model)
+    put = lambda name, data=b"x": client.put(f"/api/voices/amin/{name}", content=data, headers=CODE).status_code
+    assert put("amin.onnx") == put("amin.onnx.part1") == put("other.json") == 404
+    assert put("..%2Famin.onnx.json") in (404, 405) and not model.parent.exists()
+    assert put("amin.onnx.part00", b"x" * 8_000_001) == 413
+    assert put("amin.onnx.part00", b"voi") == put("amin.onnx.part01", b"ce") == put("amin.onnx.json", b"{}") == 204
+    assert put("amin.onnx.sha256", hashlib.sha256(b"voice").hexdigest().encode()) == 204
+    join_parts(model)  # as when the server starts
+    assert model.read_bytes() == b"voice" and put("amin.onnx.part00") == put("amin.onnx.json") == 409
+    assert client.get("/api/voices/amin/amin.onnx", headers=CODE).status_code in (404, 405)

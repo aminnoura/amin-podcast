@@ -2,6 +2,7 @@
 import logging
 import os
 import queue
+import re
 import secrets
 import tempfile
 import threading
@@ -25,12 +26,14 @@ from .script import DEFAULT_CAST, PAUSE, Cast, has_speech, normalize, parse_line
 from .sound import Sound
 from .store import Store
 from .synth import Cache, Cancelled, speak
+from . import voices as voices_module
 from .voices import G2P_MODEL, VOICES, needs_marks
 
 log = logging.getLogger("uvicorn.error")
 MAX_SCRIPT = 20_000
 MAX_WAITING = 20
 MAX_TRACKS = 20
+MAX_VOICE_PART = 8_000_000
 PREVIEW_SECONDS = 600
 
 
@@ -56,6 +59,13 @@ class EditIn(BaseModel):
     script: str = Field(min_length=1, max_length=MAX_SCRIPT)
     speed: float | None = Field(default=None, ge=0.5, le=2.0)
     sound: Sound | None = None
+
+
+def save_file(target: Path, data: bytes) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".new")
+    partial.write_bytes(data)
+    partial.replace(target)
 
 
 def lines_to_mark(old: list[str], new: str, cast: Cast = DEFAULT_CAST) -> list[int]:
@@ -231,6 +241,17 @@ def create_app(data_dir: Path, access_code: str, web_dir: Path | None = None, pr
     def voices():
         return [{"id": v.id, "label": v.label, "scriptName": v.script_name, "aliases": v.aliases}
                 for v in VOICES if v.available]
+
+    @api.put("/voices/amin/{name}", status_code=204)
+    async def add_voice_file(request: Request, name: str):
+        """Installs the private voice once, in pieces (see voices.join_parts). It can't be downloaded or replaced here."""
+        if not re.fullmatch(r"amin\.onnx\.(json|sha256|part\d\d)", name):
+            raise HTTPException(404, "Not found.")
+        if voices_module.installed(voices_module.AMIN_MODEL):
+            raise HTTPException(409, "The voice is already installed.")
+        data = await read_body(request, MAX_VOICE_PART)
+        target = voices_module.AMIN_MODEL.with_name(name)
+        await run_in_threadpool(save_file, target, data)
 
     @api.post("/diacritize", status_code=202)
     def diacritize(body: ScriptIn):
